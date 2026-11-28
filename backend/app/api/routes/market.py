@@ -1,8 +1,11 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
 
 from app.api.routes.user import get_current_admin, get_current_user
+from app.db.session import get_db
+from app.models.user import User
 from app.schemas.market import (
     ApiEnvelope,
     EncryptedStrategyData,
@@ -31,7 +34,15 @@ from app.services.app_cipher import encrypt_client_payload
 from app.services.trading_calendar_service import TradingCalendarService
 from app.utils.response import api_response
 
-router = APIRouter(dependencies=[Depends(get_current_user)])
+def release_market_auth_connection(
+    _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    # Market handlers only need the loaded identity and role from authentication.
+    db.close()
+
+
+router = APIRouter(dependencies=[Depends(release_market_auth_connection)])
 
 _STRATEGY_CIPHER_AAD = b"alphabot:market-strategy:v1"
 _STRATEGY_NOTICE = "策略参数仅供 AlphaBot 正常使用；若认可本项目，欢迎赞助支持持续维护。"

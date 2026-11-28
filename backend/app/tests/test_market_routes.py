@@ -1,12 +1,21 @@
+import asyncio
 import logging
 import json
 import time
 
+import httpx
 import pytest
+from fastapi import FastAPI
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
+from app.api.routes.market import router as market_router
+from app.db.session import get_db
+from app.models.user import User
 from app.services import market_cache
 from app.services.market_domain_service import MarketDomainService
 from app.services.market_strategy_service import MarketStrategyService
+from app.services.user_service import UserService
 
 
 @pytest.fixture(autouse=True)
@@ -46,6 +55,58 @@ class TestMarketRouteContracts:
         failed = client.get("/api/v1/market/quotes?symbols=600000", headers=auth_headers)
         assert failed.status_code == 503
         assert failed.json()["success"] is False
+
+    @pytest.mark.asyncio
+    async def test_quotes_return_auth_connection_before_waiting_for_upstream(self, tmp_path, monkeypatch):
+        engine = create_engine(
+            f"sqlite:///{tmp_path / 'market-auth.db'}",
+            pool_size=1,
+            max_overflow=0,
+            pool_timeout=0.1,
+        )
+        sessions = sessionmaker(bind=engine)
+        upstream_started = asyncio.Event()
+        release_upstream = asyncio.Event()
+
+        def get_test_db():
+            with sessions() as session:
+                yield session
+
+        async def fetch_quotes(symbols):
+            if symbols == "600000":
+                upstream_started.set()
+                await release_upstream.wait()
+            return {"items": {}}
+
+        app = FastAPI()
+        app.include_router(market_router, prefix="/market")
+        app.dependency_overrides[get_db] = get_test_db
+        monkeypatch.setattr(MarketDomainService, "get_quotes", fetch_quotes)
+        token = UserService.create_access_token({"sub": "market-test-user"})
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+
+        try:
+            with engine.begin() as connection:
+                User.__table__.create(connection)
+                connection.execute(User.__table__.insert().values(username="market-test-user"))
+
+            async with httpx.AsyncClient(
+                transport=transport,
+                base_url="http://test",
+                headers={"Authorization": f"Bearer {token}"},
+            ) as client:
+                slow_request = asyncio.create_task(client.get("/market/quotes?symbols=600000"))
+                try:
+                    await asyncio.wait_for(upstream_started.wait(), timeout=5)
+                    second_response = await client.get("/market/quotes?symbols=600001")
+                    assert second_response.status_code == 200
+                    assert engine.pool.checkedout() == 0
+                finally:
+                    release_upstream.set()
+                    slow_response = await slow_request
+                assert slow_response.status_code == 200
+        finally:
+            engine.dispose()
 
     def test_market_strategy_read_returns_encrypted_envelope(self, client, auth_headers, monkeypatch):
         async def fake_get_strategy():

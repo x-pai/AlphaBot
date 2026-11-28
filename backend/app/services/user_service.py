@@ -83,7 +83,7 @@ class UserService:
         return user
 
     @staticmethod
-    async def get_current_user(db: Session, token: str) -> User:
+    def get_current_user(db: Session, token: str) -> User:
         credentials_exception = HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",

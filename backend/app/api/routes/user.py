@@ -33,12 +33,12 @@ from app.utils.response import api_response
 router = APIRouter()
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="user/token")
 
-async def get_current_user(
+def get_current_user(
     request: Request,
     db: Session = Depends(get_db),
     token: str = Depends(oauth2_scheme)
 ) -> User:
-    user = await UserService.get_current_user(db, token)
+    user = UserService.get_current_user(db, token)
     request.state.username = user.username
     return user
 
