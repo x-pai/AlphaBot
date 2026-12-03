@@ -14,7 +14,7 @@
  * - 催化    +12：命中 xgb 趋势板块推荐（tab/recommend?module=trending_plates）
  * 全部参数见 strategy.ts 的 mainline 节点。
  */
-import { stockConcepts, type PlateFlow, type TopicStock, type TrendingPlate } from './api';
+import { getPlateMemberCount, stockConcepts, type PlateFlow, type TopicStock, type TrendingPlate } from './api';
 import { percentileRank } from './flowStrength';
 import { formatPlateFlow, matchPlate, normalizeCode, normalizePlateName } from './format';
 import { getStrategy } from './strategy';
@@ -108,7 +108,7 @@ export function buildMainlineLanes(input: MainlineLanesInput): MarketMainlineLan
     const plate = matchPlate(plates, name);
     const fallbackNetFlow = topicFunds.get(name) || 0;
     const netFlow = plate?.netFlow || fallbackNetFlow;
-    const size = plate ? Math.max(plate.upCount + plate.downCount + plate.flatCount, 1) : 0;
+    const size = plate ? Math.max(getPlateMemberCount(plate), 1) : 0;
     const ztEff = rows.reduce((sum, member) => sum + member.weight, 0);
     const maxHeight = sorted[0] ? boardHeight(sorted[0]) : 0;
     const heightEff = rows.reduce((sum, member) => sum + boardHeight(member.stock) * member.weight, 0);
@@ -178,7 +178,7 @@ export function buildMainlineLanes(input: MainlineLanesInput): MarketMainlineLan
       ztCount: item.ztCount,
       maxHeight: item.maxHeight,
       upCount: item.plate?.upCount || 0,
-      downCount: item.plate?.downCount || 0,
+      downCount: item.plate ? item.plate.downCount : 0,
       leader: item.sorted[0] ? toMainlineStock(item.sorted[0]) : null,
       followers: item.sorted.slice(1, cfg.followers + 1).map(toMainlineStock),
       score: Math.round(item.score),

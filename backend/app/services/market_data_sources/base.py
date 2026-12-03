@@ -9,12 +9,21 @@ from __future__ import annotations
 
 import asyncio
 from abc import ABC
+from math import isfinite
 from typing import Any, Dict, List, Optional, TypedDict
 
 import httpx
 
 _UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
 _client: httpx.AsyncClient | None = None
+
+
+class MarketUpstreamUnavailable(RuntimeError):
+    """The provider could not return usable market data."""
+
+
+class MarketPoolHistoryUnavailable(MarketUpstreamUnavailable):
+    """The requested historical pool has no verifiable snapshot."""
 
 
 def http_client() -> httpx.AsyncClient:
@@ -58,6 +67,27 @@ def normalize_code(symbol: str) -> str | None:
     return code if len(code) == 6 and code != "000000" else None
 
 
+def equity_symbol(value: str) -> str | None:
+    code = normalize_code(value)
+    if not code or not code.isascii() or not code.isdecimal():
+        return None
+    if code.startswith("6"):
+        return f"sh{code}"
+    if code.startswith(("0", "3")):
+        return f"sz{code}"
+    if code.startswith(("4", "8", "92")):
+        return f"bj{code}"
+    return None
+
+
+def finite_number(value: Any) -> float | None:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if isfinite(parsed) else None
+
+
 def num(value: Any) -> float:
     try:
         parsed = float(value)
@@ -95,6 +125,7 @@ class PlateItem(TypedDict, total=False):
     upCount: int | None
     downCount: int | None
     flatCount: int | None
+    memberCount: int | None
 
 
 class SurgeItem(TypedDict, total=False):

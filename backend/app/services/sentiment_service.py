@@ -25,6 +25,7 @@ from app.schemas.sentiment import (
     SentimentSyncDateResponse,
 )
 from app.services.data_sources.tdx import TDXDataSource
+from app.services.market_data_sources.eastmoney_funds import eastmoney_funds
 from app.services.trading_calendar_service import TradingCalendarService
 
 logger = logging.getLogger("uvicorn")
@@ -103,47 +104,6 @@ class SentimentService:
         if payload.get("code") != 0:
             raise RuntimeError(str(payload.get("message") or "TDX HTTP 请求失败"))
         return payload.get("data")
-
-    @classmethod
-    def _pick_dataframe_date_row(cls, df: Any, trade_date: date) -> dict[str, Any] | None:
-        if getattr(df, "empty", False):
-            logger.warning("情绪数据日期匹配失败: DataFrame 为空, trade_date=%s", trade_date.isoformat())
-            return None
-
-        target_dates = {
-            trade_date.isoformat(),
-            trade_date.strftime("%Y-%m-%d"),
-            trade_date.strftime("%Y%m%d"),
-        }
-        records = df.to_dict(orient="records")
-        date_keys = ("日期", "交易日期", "trade_date", "date")
-
-        for record in reversed(records):
-            for key in date_keys:
-                value = record.get(key)
-                if value is None:
-                    continue
-                if hasattr(value, "strftime"):
-                    normalized = value.strftime("%Y-%m-%d")
-                else:
-                    normalized = str(value).strip()
-                if normalized in target_dates:
-                    logger.info(
-                        "情绪数据日期匹配成功: trade_date=%s, date_key=%s, matched_value=%s",
-                        trade_date.isoformat(),
-                        key,
-                        normalized,
-                    )
-                    return record
-        sample_keys = list(records[-1].keys())[:10] if records else []
-        logger.warning(
-            "情绪数据日期匹配失败: trade_date=%s, target_dates=%s, total_rows=%s, sample_keys=%s",
-            trade_date.isoformat(),
-            sorted(target_dates),
-            len(records),
-            sample_keys,
-        )
-        return None
 
     @classmethod
     async def get_trade_calendar(cls) -> list[date]:
@@ -519,42 +479,14 @@ class SentimentService:
             raise RuntimeError(f"通过 TDX HTTP 获取市场日线数据失败: {exc}") from exc
 
         try:
-            ak = cls._load_akshare()
-            flow_df = await cls._run_sync(ak.stock_market_fund_flow)
-            flow_row = cls._pick_dataframe_date_row(flow_df, trade_date)
-            if flow_row:
-                main_force_amount = cls._sanitize_number(
-                    flow_row.get("主力净流入-净额")
-                    or flow_row.get("主力净流入")
-                    or flow_row.get("主力净额")
-                )
-                logger.info(
-                    "情绪市场数据: trade_date=%s, source=ak_main_force, matched_row=%s, main_force_amount=%s",
-                    trade_date.isoformat(),
-                    json.dumps(flow_row, ensure_ascii=False, default=str),
-                    main_force_amount,
-                )
+            main_force_amount = cls._sanitize_number(await eastmoney_funds.market_main(trade_date))
         except Exception as exc:
-            logger.warning("通过 AKShare 获取市场主力资金失败: %s", exc)
+            logger.warning("东方财富市场主力资金获取失败 date=%s reason=%s", trade_date, exc)
 
         try:
-            ak = cls._load_akshare()
-            north_df = await cls._run_sync(ak.stock_hsgt_hist_em, symbol="北向资金")
-            north_row = cls._pick_dataframe_date_row(north_df, trade_date)
-            if north_row:
-                northbound_amount = cls._sanitize_number(
-                    north_row.get("当日成交净买额")
-                    or north_row.get("历史累计净买额")
-                    or north_row.get("净买额")
-                )
-                logger.info(
-                    "情绪市场数据: trade_date=%s, source=ak_northbound, matched_row=%s, northbound_amount=%s",
-                    trade_date.isoformat(),
-                    json.dumps(north_row, ensure_ascii=False, default=str),
-                    northbound_amount,
-                )
+            northbound_amount = cls._sanitize_number(await eastmoney_funds.northbound(trade_date))
         except Exception as exc:
-            logger.warning("通过 AKShare 获取北向资金失败: %s", exc)
+            logger.warning("东方财富北向资金获取失败 date=%s reason=%s", trade_date, exc)
 
         return {
             "rising_stock_count": float(rising_stock_count),

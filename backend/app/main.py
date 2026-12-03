@@ -21,6 +21,7 @@ from app.services.automation_service import AutomationService
 from app.services.market_cache import MarketCacheUnavailable
 from app.services.market_data_sources.tdxaidata_client import TdxAiDataUnavailable
 from app.services.market_data_sources import MarketDataSourceFactory
+from app.services.market_data_sources.base import MarketUpstreamUnavailable
 from app.core.mcp_host import McpHostRegistry
 import asyncio
 
@@ -156,6 +157,11 @@ app = FastAPI(
 
 @app.exception_handler(TdxAiDataUnavailable)
 async def tdxaidata_unavailable_handler(_request: Request, exc: TdxAiDataUnavailable):
+    return JSONResponse(status_code=503, content={"success": False, "error": str(exc), "data": None})
+
+
+@app.exception_handler(MarketUpstreamUnavailable)
+async def market_upstream_unavailable_handler(_request: Request, exc: MarketUpstreamUnavailable):
     return JSONResponse(status_code=503, content={"success": False, "error": str(exc), "data": None})
 
 

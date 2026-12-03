@@ -32,16 +32,22 @@ export type PlateFlow = {
   name: string;
   change: number;
   netFlow: number;
-  ztCount: number;
+  ztCount: number | null;
   upCount: number;
-  downCount: number;
-  flatCount: number;
+  downCount: number | null;
+  flatCount: number | null;
+  memberCount?: number | null;
 };
 
 /** 缺少资金/广度的板块不参与强度评分，不能补零混入排序。 */
 export function isCompletePlate(plate: Awaited<ReturnType<typeof fetchUniverseDomain>>[number]): plate is PlateFlow {
-  return [plate.change, plate.netFlow, plate.ztCount, plate.upCount, plate.downCount, plate.flatCount]
+  const counts = plate.memberCount == null ? [plate.ztCount, plate.downCount, plate.flatCount] : [plate.memberCount];
+  return [plate.change, plate.netFlow, plate.upCount, ...counts]
     .every((value) => typeof value === 'number' && Number.isFinite(value));
+}
+
+export function getPlateMemberCount(plate: PlateFlow): number {
+  return plate.memberCount ?? (plate.upCount + (plate.downCount ?? 0) + (plate.flatCount ?? 0));
 }
 
 export type TopicStock = {

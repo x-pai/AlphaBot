@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     # 可选值: "alphavantage", "tushare", "akshare", "hk_stock", "tdx"
     DEFAULT_DATA_SOURCE: str = os.getenv("DEFAULT_DATA_SOURCE", "alphavantage")
     # 市场域数据源：默认源 + 按数据集绑定（JSON，如 {"pools":"eastmoney","quotes":"xgb"}）
-    DEFAULT_MARKET_DATA_SOURCE: str = os.getenv("DEFAULT_MARKET_DATA_SOURCE", "xgb")
+    DEFAULT_MARKET_DATA_SOURCE: str = os.getenv("DEFAULT_MARKET_DATA_SOURCE", "tencent")
     MARKET_DATA_BINDINGS: str = os.getenv("MARKET_DATA_BINDINGS", "")
     # 官方 SDK 独立于旧 HTTP TDX 股票源；Key 由私密配置注入子进程临时 INI。
     TDXAIDATA_TOKEN: SecretStr = SecretStr(os.getenv("TDXAIDATA_TOKEN", ""))

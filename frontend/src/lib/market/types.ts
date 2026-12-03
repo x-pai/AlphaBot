@@ -66,7 +66,7 @@ export type MarketMainlineLane = {
   ztCount: number;
   maxHeight: number;
   upCount: number;
-  downCount: number;
+  downCount: number | null;
   leader: MarketMainlineStock | null;
   followers: MarketMainlineStock[];
   /** 主线综合得分（多维打分，仅用于排序与调试展示） */

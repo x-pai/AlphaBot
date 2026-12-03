@@ -92,9 +92,13 @@ export async function fetchPoolsBatch(
   };
 }
 
-export async function fetchUniverseDomain(): Promise<
-  Array<{ code: string; name: string; change: number | null; netFlow: number | null; ztCount: number | null; upCount: number | null; downCount: number | null; flatCount: number | null }>
-> {
+type MarketPlate = {
+  code: string; name: string; change: number | null; netFlow: number | null;
+  ztCount: number | null; upCount: number | null; downCount: number | null;
+  flatCount: number | null; memberCount?: number | null;
+};
+
+export async function fetchUniverseDomain(): Promise<MarketPlate[]> {
   return domainListGet('/market/universe');
 }
 
@@ -190,8 +194,8 @@ export async function fetchLatestMarketContext(): Promise<{
   latestDt: TopicPoolDomainItem[];
   surge: Array<{ code: string; name: string; plates: string[]; analysis?: string }>;
   conceptIndex: Record<string, string[]>;
-  baseUniverse: Array<{ code: string; name: string; change: number | null; netFlow: number | null; ztCount: number | null; upCount: number | null; downCount: number | null; flatCount: number | null }>;
-  trendUniverse: Array<{ code: string; name: string; change: number | null; netFlow: number | null; ztCount: number | null; upCount: number | null; downCount: number | null; flatCount: number | null }>;
+  baseUniverse: MarketPlate[];
+  trendUniverse: MarketPlate[];
 }> {
   return domainObjectGet('/market/context/latest');
 }

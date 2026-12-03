@@ -1,5 +1,5 @@
 import type { MarketTrendPanelData, MarketTrendStage, MarketTrendTopic, MarketTrendStockTag } from './types';
-import { stockConcepts, type PlateFlow, type SurgeLimitStock, type TopicStock } from './api';
+import { getPlateMemberCount, stockConcepts, type PlateFlow, type SurgeLimitStock, type TopicStock } from './api';
 import { isoDate, matchPlate, normalizeCode, normalizePlateName } from './format';
 import { getTrendPlateWeight, isTrendExcludedPlate } from './plateFilter';
 import { percentileRank } from './flowStrength';
@@ -23,10 +23,6 @@ export const EMPTY_SECTOR_TREND: MarketTrendPanelData = {
 
 function clampScore(value: number): number {
   return Math.max(0, Math.min(100, value));
-}
-
-function plateSize(plate: PlateFlow): number {
-  return plate.upCount + plate.downCount + plate.flatCount;
 }
 
 /** 趋势视角不纳入 ST/*ST/退市整理股票，避免其异常涨跌幅与资金流污染板块统计。 */
@@ -115,11 +111,12 @@ function pickCandidatePlates(plates: PlateFlow[], ztList: TopicStock[], surge: S
 
   const weightedFlow = (plate: PlateFlow) => plate.netFlow * getTrendPlateWeight(plate.name);
   const weightedChange = (plate: PlateFlow) => plate.change * getTrendPlateWeight(plate.name);
+  const limitCount = (plate: PlateFlow) => plate.ztCount ?? ztCountForPlate(plate, ztList, surge);
 
   // 排除名单必须在候选池阶段硬过滤；仅把权重设为 0 仍可能在候选不足时被推入榜单。
   const eligiblePlates = plates.filter((plate) => !isTrendExcludedPlate(plate.name));
   const byFlow = [...eligiblePlates]
-    .sort((a, b) => weightedFlow(b) - weightedFlow(a) || b.ztCount - a.ztCount)
+    .sort((a, b) => weightedFlow(b) - weightedFlow(a) || limitCount(b) - limitCount(a))
     .slice(0, slicePerSide);
   const byChange = [...eligiblePlates]
     .sort((a, b) => weightedChange(b) - weightedChange(a) || b.netFlow - a.netFlow)
@@ -140,7 +137,7 @@ function toTopic(
   score: number
 ): MarketTrendTopic {
   const plate = group.representative;
-  const size = Math.max(plateSize(plate), 1);
+  const size = Math.max(getPlateMemberCount(plate), 1);
   const ztCount = ztCountForGroup(group.members, ztList, surge);
   const ztRatio = ztCount / size;
   const breadth = plate.upCount / size;
@@ -199,7 +196,7 @@ export function buildSectorTrendData(
   const date = isoDate(latestDay);
   const metrics = groups.map((group) => {
     const plate = group.representative;
-    const size = Math.max(plateSize(plate), 1);
+    const size = Math.max(getPlateMemberCount(plate), 1);
     const breadth = plate.upCount / size;
     // 户均主力净流入：替代原"资金/成交额"集中度（xgb 无板块成交额）
     const flowIntensity = plate.netFlow / size;
@@ -208,6 +205,7 @@ export function buildSectorTrendData(
       plate,
       breadth,
       flowIntensity,
+      ztCount: plate.ztCount ?? ztCountForPlate(plate, eligibleZtList, eligibleSurge),
     };
   });
 
@@ -215,7 +213,7 @@ export function buildSectorTrendData(
   const netFlowValues = metrics.map((item) => item.plate.netFlow);
   const flowIntensityValues = metrics.map((item) => item.flowIntensity);
   const breadthValues = metrics.map((item) => item.breadth);
-  const ztCountValues = metrics.map((item) => item.plate.ztCount);
+  const ztCountValues = metrics.map((item) => item.ztCount);
 
   const topics = metrics.map((item, index) => {
     const baseScore = candidateRpsScore({
@@ -223,7 +221,7 @@ export function buildSectorTrendData(
       netFlowRank: percentileRank(netFlowValues, item.plate.netFlow),
       flowIntensityRank: percentileRank(flowIntensityValues, item.flowIntensity),
       breadthRank: percentileRank(breadthValues, item.breadth),
-      ztRank: percentileRank(ztCountValues, item.plate.ztCount),
+      ztRank: percentileRank(ztCountValues, item.ztCount),
     });
     const score = clampScore(baseScore * getTrendPlateWeight(item.plate.name));
 

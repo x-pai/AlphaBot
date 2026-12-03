@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Generic, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
 T = TypeVar("T")
 
@@ -93,6 +93,14 @@ class PlateFlowItem(BaseModel):
     upCount: int | None = None
     downCount: int | None = None
     flatCount: int | None = None
+    memberCount: int | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_member_count(self, handler: SerializerFunctionWrapHandler):
+        result = handler(self)
+        if self.memberCount is None:
+            result.pop("memberCount", None)
+        return result
 
 
 class PlateUniverseData(BaseModel):

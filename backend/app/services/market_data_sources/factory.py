@@ -10,6 +10,7 @@ from app.services.market_data_sources.base import MarketDataSourceBase
 from app.services.market_data_sources.eastmoney import EastmoneyMarketDataSource
 from app.services.market_data_sources.ths import ThsMarketDataSource
 from app.services.market_data_sources.tdxaidata import TdxAiDataMarketDataSource
+from app.services.market_data_sources.tencent import TencentMarketDataSource
 from app.services.market_data_sources.xgb import XgbMarketDataSource
 
 
@@ -25,6 +26,7 @@ class MarketDataSourceFactory:
         "eastmoney": EastmoneyMarketDataSource,
         "ths": ThsMarketDataSource,
         "tdxaidata": TdxAiDataMarketDataSource,
+        "tencent": TencentMarketDataSource,
     }
     _instances: Dict[str, MarketDataSourceBase] = {}
 
@@ -44,6 +46,8 @@ class MarketDataSourceFactory:
         "payoff_drawdown": "ths",
     }
     _explicit_bindings: Dict[str, str] = {}
+    _tencent_default_bindings = {"quotes": "tencent", "pools": "eastmoney", "payoff_strong": "eastmoney"}
+    _board_datasets = frozenset({"universe", "members", "plate_index"})
 
     @classmethod
     def _validate_source_name(cls, source_name: str, setting_name: str) -> None:
@@ -78,6 +82,9 @@ class MarketDataSourceFactory:
                     f"market dataset {dataset!r} is not supported by explicitly bound source {source_name!r}"
                 )
             return source_name
+
+        if default_name == "tencent":
+            return cls._tencent_default_bindings.get(dataset, cls._legacy_bindings[dataset])
 
         default_class = cls._source_classes[default_name]
         if dataset in default_class.SUPPORTED_DATASETS:
@@ -121,6 +128,9 @@ class MarketDataSourceFactory:
             name != "tdxaidata" for name in validated.values()
         ):
             raise MarketDataSourceConfigurationError("tdxaidata full switch forbids mixed source bindings")
+        tencent_boards = {dataset for dataset in cls._board_datasets if validated.get(dataset) == "tencent"}
+        if tencent_boards and tencent_boards != cls._board_datasets:
+            raise MarketDataSourceConfigurationError("腾讯板块目录、成分股与板块日线须使用同一套板块代码，请同时绑定 universe、members 和 plate_index")
         cls._explicit_bindings = validated
 
     @classmethod

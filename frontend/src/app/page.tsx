@@ -1630,7 +1630,7 @@ export default function Home() {
                             {lane.maxHeight > 0 ? <span>最高 {lane.maxHeight}板</span> : null}
                             {lane.upCount || lane.downCount ? (
                               <span>
-                                涨{lane.upCount} 跌{lane.downCount}
+                                涨{lane.upCount} 跌{lane.downCount ?? '—'}
                               </span>
                             ) : null}
                           </div>
