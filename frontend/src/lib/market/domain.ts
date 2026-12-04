@@ -8,6 +8,8 @@
 
 import { api } from '../api';
 import { decryptClientPayload, type EncryptedClientPayload } from '../appCipher';
+import { isAxiosError, isCancel } from 'axios';
+import { clearMarketRequestFailure, reportMarketDataStatus, type MarketDataStatus } from './dataStatus';
 
 const QUOTE_CHUNK_SIZE = 100;
 
@@ -17,19 +19,43 @@ type ApiEnvelope<T> = { success?: boolean; data?: T; error?: string };
 type ListEnvelope<T> = { items?: T[] };
 type MapEnvelope<T> = { items?: Record<string, T> };
 
+type DataHealth = { dataStatus?: MarketDataStatus[] };
+
+async function domainRequest<T>(path: string, params?: Record<string, string | number | undefined>, body?: unknown): Promise<T> {
+  const key = `request:${path}:${JSON.stringify(params ?? body ?? {})}`;
+  try {
+    const response = body === undefined
+      ? await api.get<ApiEnvelope<T & DataHealth>>(path, { params })
+      : await api.post<ApiEnvelope<T & DataHealth>>(path, body);
+    clearMarketRequestFailure(key);
+    reportMarketDataStatus(response.data.data?.dataStatus);
+    return (response.data.data ?? {}) as T;
+  } catch (error) {
+    const code = isAxiosError(error) ? error.response?.status : undefined;
+    if (!isCancel(error) && (code === undefined || code >= 500 || code === 408 || code === 429)) {
+      const dataset = path === '/market/context/latest' ? 'context'
+        : path.startsWith('/market/pool/') ? `pool_${path.split('/').pop()}`
+        : path === '/market/pools/batch' ? 'pools'
+        : path === '/market/plate-members' ? 'members'
+        : path === '/market/plate-index' ? 'plate_index' : path.split('/').pop()!;
+      reportMarketDataStatus([{ key, dataset, source: 'unknown', state: 'unavailable' }]);
+    }
+    throw error;
+  }
+}
+
 async function domainObjectGet<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
-  const result = await api.get<ApiEnvelope<T>>(path, { params });
-  return (result.data.data ?? {}) as T;
+  return domainRequest<T>(path, params);
 }
 
 async function domainListGet<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T[]> {
-  const result = await api.get<ApiEnvelope<ListEnvelope<T>>>(path, { params });
-  return result.data.data?.items ?? [];
+  const result = await domainRequest<ListEnvelope<T>>(path, params);
+  return result.items ?? [];
 }
 
 async function domainMapGet<T>(path: string, params?: Record<string, string | number | undefined>): Promise<Record<string, T>> {
-  const result = await api.get<ApiEnvelope<MapEnvelope<T>>>(path, { params });
-  return result.data.data?.items ?? {};
+  const result = await domainRequest<MapEnvelope<T>>(path, params);
+  return result.items ?? {};
 }
 
 export type FundflowRow = {
@@ -78,17 +104,15 @@ export async function fetchPoolsBatch(
   zbByDate: Record<string, TopicPoolDomainItem[]>;
   dtByDate: Record<string, TopicPoolDomainItem[]>;
 }> {
-  const result = await api.post<
-    ApiEnvelope<{
-      ztByDate?: Record<string, TopicPoolDomainItem[]>;
-      zbByDate?: Record<string, TopicPoolDomainItem[]>;
-      dtByDate?: Record<string, TopicPoolDomainItem[]>;
-    }>
-  >('/market/pools/batch', { dates, kinds });
+  const result = await domainRequest<{
+    ztByDate?: Record<string, TopicPoolDomainItem[]>;
+    zbByDate?: Record<string, TopicPoolDomainItem[]>;
+    dtByDate?: Record<string, TopicPoolDomainItem[]>;
+  }>('/market/pools/batch', undefined, { dates, kinds });
   return {
-    ztByDate: result.data.data?.ztByDate ?? {},
-    zbByDate: result.data.data?.zbByDate ?? {},
-    dtByDate: result.data.data?.dtByDate ?? {},
+    ztByDate: result.ztByDate ?? {},
+    zbByDate: result.zbByDate ?? {},
+    dtByDate: result.dtByDate ?? {},
   };
 }
 

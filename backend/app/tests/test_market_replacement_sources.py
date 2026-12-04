@@ -136,4 +136,4 @@ async def test_pool_batch_keeps_confirmed_empty_days_and_omits_missing_days(monk
 
     monkeypatch.setattr(MarketDomainService, "get_pool", get_pool)
     result = await MarketDomainService.get_pools_batch(["20261201", "20261202"], ["dt"])
-    assert result == {"dtByDate": {"20261202": []}, "ztByDate": {}, "zbByDate": {}}
+    assert result == {"dtByDate": {"20261202": []}, "ztByDate": {}, "zbByDate": {}, "dataStatus": []}

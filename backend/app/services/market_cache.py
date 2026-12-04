@@ -76,6 +76,25 @@ async def overwrite_json(key: str, value: Any, ttl: Optional[int] = None) -> Any
     return resolved
 
 
+async def mark_refresh_failed(key: str, payload: dict[str, Any], failed_at: float) -> None:
+    """Mark only the snapshot we read; never overwrite a concurrent success or extend its TTL."""
+    script = """
+    local raw = redis.call('GET', KEYS[1])
+    if not raw then return 0 end
+    local current = cjson.decode(raw)
+    if tonumber(current.fetchedAtTs or 0) ~= tonumber(ARGV[1]) then return 0 end
+    redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
+    return 1
+    """
+    failed = {**payload, "refreshFailedAtTs": failed_at}
+    r = await _client()
+    try:
+        await r.eval(script, 1, key, float(payload.get("fetchedAtTs") or 0), json.dumps(failed, ensure_ascii=False))
+    except Exception as exc:
+        _mark_redis_failed()
+        raise MarketCacheUnavailable("Redis status update failed") from exc
+
+
 def sha1_of(value: str) -> str:
     return hashlib.sha1(value.encode()).hexdigest()[:12]
 

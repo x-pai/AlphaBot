@@ -41,3 +41,14 @@ async def test_set_json_raises_when_redis_write_fails(monkeypatch):
 
     with pytest.raises(market_cache.MarketCacheUnavailable):
         await market_cache.set_json("market:test", {"value": 1})
+
+
+@pytest.mark.asyncio
+async def test_refresh_status_failure_remains_a_cache_error(monkeypatch):
+    class BrokenRedis:
+        async def eval(self, *_args):
+            raise OSError("connection lost")
+
+    monkeypatch.setattr(market_cache, "_redis", BrokenRedis())
+    with pytest.raises(market_cache.MarketCacheUnavailable):
+        await market_cache.mark_refresh_failed("market:test", {"fetchedAtTs": 1, "items": []}, 2)

@@ -1,5 +1,6 @@
 import { api } from '../api';
 import { indexedDBCache } from '../indexedDBCache';
+import { getMarketDataFailureVersion } from './dataStatus';
 
 const inflight = new Map<string, Promise<unknown>>();
 const memory = new Map<string, { at: number; ttl: number; data: unknown }>();
@@ -83,8 +84,11 @@ export async function cached<T>(
     return pending as Promise<T>;
   }
 
+  const failureVersion = getMarketDataFailureVersion();
   const request = loader()
     .then(async (data) => {
+      // Retry degraded responses on the next read rather than persisting old/empty results.
+      if (getMarketDataFailureVersion() !== failureVersion) return data;
       memory.set(key, { at: Date.now(), ttl, data });
       const empty = Array.isArray(data) && data.length === 0;
       if (persist && !empty) await writePersisted(key, ttl, data);

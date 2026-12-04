@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Generic, TypeVar
+from typing import Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
@@ -11,6 +11,20 @@ class ApiEnvelope(BaseModel, Generic[T]):
     success: bool = True
     data: T | None = None
     error: str | None = None
+
+
+class MarketDataStatus(BaseModel):
+    key: str
+    dataset: str
+    source: str
+    state: Literal["fresh", "stale", "unavailable"]
+    tradeDate: str
+    lastSuccessAt: float | None = None
+    reason: str | None = None
+
+
+class MarketDataHealth(BaseModel):
+    dataStatus: list[MarketDataStatus] = Field(default_factory=list)
 
 
 class TradingCalendarData(BaseModel):
@@ -68,7 +82,7 @@ class TopicStockItem(BaseModel):
     lastSealTs: int | None = None
 
 
-class TopicPoolData(BaseModel):
+class TopicPoolData(MarketDataHealth):
     date: str
     items: list[TopicStockItem] = Field(default_factory=list)
 
@@ -78,7 +92,7 @@ class PoolsBatchRequest(BaseModel):
     kinds: list[str] | None = None
 
 
-class PoolsBatchData(BaseModel):
+class PoolsBatchData(MarketDataHealth):
     ztByDate: dict[str, list[TopicStockItem]] = Field(default_factory=dict)
     zbByDate: dict[str, list[TopicStockItem]] = Field(default_factory=dict)
     dtByDate: dict[str, list[TopicStockItem]] = Field(default_factory=dict)
@@ -103,7 +117,7 @@ class PlateFlowItem(BaseModel):
         return result
 
 
-class PlateUniverseData(BaseModel):
+class PlateUniverseData(MarketDataHealth):
     date: str | None = None
     items: list[PlateFlowItem] = Field(default_factory=list)
 
@@ -115,12 +129,12 @@ class SurgeLimitItem(BaseModel):
     analysis: str | None = None
 
 
-class SurgeData(BaseModel):
+class SurgeData(MarketDataHealth):
     date: str | None = None
     items: list[SurgeLimitItem] = Field(default_factory=list)
 
 
-class LatestMarketContextData(BaseModel):
+class LatestMarketContextData(MarketDataHealth):
     latestDay: str
     pools: PoolsBatchData
     latestZt: list[TopicStockItem] = Field(default_factory=list)
@@ -162,7 +176,7 @@ class FundflowRow(BaseModel):
     netSmall: float
 
 
-class FundflowData(BaseModel):
+class FundflowData(MarketDataHealth):
     items: dict[str, list[FundflowRow]] = Field(default_factory=dict)
 
 
@@ -173,7 +187,7 @@ class TrendingPlateItem(BaseModel):
     stocks: list[dict] = Field(default_factory=list)
 
 
-class TrendingData(BaseModel):
+class TrendingData(MarketDataHealth):
     items: list[TrendingPlateItem] = Field(default_factory=list)
 
 
@@ -187,7 +201,7 @@ class PlateMemberItem(BaseModel):
     turnoverRate: float | None = None
 
 
-class PlateMembersData(BaseModel):
+class PlateMembersData(MarketDataHealth):
     items: list[PlateMemberItem] = Field(default_factory=list)
 
 
@@ -199,7 +213,7 @@ class PlateIndexItem(BaseModel):
     low: float
 
 
-class PlateIndexData(BaseModel):
+class PlateIndexData(MarketDataHealth):
     items: list[PlateIndexItem] = Field(default_factory=list)
 
 

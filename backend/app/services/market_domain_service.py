@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import time
 from datetime import datetime
-from zoneinfo import ZoneInfo
-from app.core.config import settings
 from typing import Any
+from zoneinfo import ZoneInfo
+
+import httpx
+
+from app.core.config import settings
 
 from app.services import market_cache
 from app.services.market_data_sources import MarketDataSourceFactory
-from app.services.market_data_sources.base import MarketPoolHistoryUnavailable, MarketUpstreamUnavailable
+from app.services.market_data_sources.base import MarketPoolHistoryUnavailable
 from app.services.market_strategy_service import MarketStrategyService
 from app.services.trading_calendar_service import TradingCalendarService
 
@@ -33,6 +37,7 @@ class MarketDomainService:
     SURGE_FRESH_SECONDS = 45
     TRADE_DAY_RETENTION_SECONDS = 7 * 24 * 60 * 60
     EMPTY_MARK_TTL_SECONDS = 60 * 60
+    FAILED_REFRESH_RETRY_SECONDS = 30
     HOT_TTL_JITTER_RATIO = 0.1
     _freshness_locks: dict[str, asyncio.Lock] = {}
     _freshness_last_ok: dict[str, float] = {}
@@ -79,7 +84,8 @@ class MarketDomainService:
     @staticmethod
     def _trade_day_items_from_payload(payload: Any) -> Any:
         if isinstance(payload, dict):
-            return payload.get("items") or []
+            items = payload.get("items")
+            return items if items is not None else []
         if isinstance(payload, list):
             return payload
         return []
@@ -89,6 +95,13 @@ class MarketDomainService:
         if isinstance(payload, dict):
             return float(payload.get("fetchedAtTs") or 0)
         return 0.0
+
+    @staticmethod
+    def _has_successful_snapshot(payload: Any) -> bool:
+        if isinstance(payload, dict):
+            # Older versions wrote failures as empty lists with a normal timestamp.
+            return bool(payload.get("fetchSucceeded") or payload.get("items"))
+        return isinstance(payload, list) and bool(payload)
 
     @classmethod
     def _pool_is_final(cls, day: str, payload: dict[str, Any]) -> bool:
@@ -117,7 +130,7 @@ class MarketDomainService:
         )
         await market_cache.set_json(
             market_cache.source_key("pools", source_name, market_cache.pool_key(kind, day)),
-            {"date": day, "fetchedAtTs": time.time(), "items": items or []},
+            {"date": day, "fetchedAtTs": time.time(), "fetchSucceeded": True, "items": items or []},
         )
 
     @classmethod
@@ -130,7 +143,7 @@ class MarketDomainService:
         refresh_seconds: int,
         fetch,
         freshness_key: str | None = None,
-    ) -> list[Any]:
+    ) -> Any:
         started_at = time.perf_counter()
         payload = await market_cache.get_json(cache_key)
         closed = await cls._is_closed_window()
@@ -153,9 +166,13 @@ class MarketDomainService:
 
         async def fetch_payload() -> dict[str, Any]:
             items = await fetch()
-            return {"date": trade_day, "fetchedAtTs": time.time(), "items": items or []}
+            return {"date": trade_day, "fetchedAtTs": time.time(), "fetchSucceeded": True, "items": items if items is not None else []}
 
-        if payload is not None:
+        failed_at = payload.get("refreshFailedAtTs", 0) if isinstance(payload, dict) else 0
+        if failed_at and time.time() - failed_at < cls.FAILED_REFRESH_RETRY_SECONDS:
+            return cls._trade_day_items_from_payload(payload)
+
+        if cls._has_successful_snapshot(payload) and not failed_at:
             if closed:
                 log_hit()
                 return cls._trade_day_items_from_payload(payload)
@@ -187,12 +204,69 @@ class MarketDomainService:
         return cls._trade_day_items_from_payload(refreshed)
 
     @classmethod
+    async def _trade_day_response(
+        cls, *, dataset: str, source_name: str, cache_key: str,
+        trade_day: str, fetch, empty=None,
+    ) -> dict[str, Any]:
+        """Expose degraded reads without replacing successful data with failure empties."""
+        reason = None
+        started_at = time.time()
+        try:
+            items = await fetch()
+        except (httpx.HTTPError, RuntimeError, json.JSONDecodeError) as exc:
+            # Cache outages and the strict SDK mode must remain explicit errors.
+            if source_name == "tdxaidata" or isinstance(
+                exc, (market_cache.MarketCacheUnavailable, MarketPoolHistoryUnavailable)
+            ):
+                raise
+            logger.warning("market upstream unavailable dataset=%s source=%s", dataset, source_name, exc_info=True)
+            reason = "上游数据刷新失败"
+            payload = await market_cache.get_json(cache_key)
+            items = cls._trade_day_items_from_payload(payload) if payload is not None else ([] if empty is None else empty)
+            if isinstance(payload, dict) and cls._has_successful_snapshot(payload) and cls._trade_day_fetched_at(payload) < started_at:
+                await market_cache.mark_refresh_failed(cache_key, payload, time.time())
+
+        payload = await market_cache.get_json(cache_key)
+        if payload is not None:
+            items = cls._trade_day_items_from_payload(payload)
+        elif reason:
+            items = [] if empty is None else empty
+        has_snapshot = cls._has_successful_snapshot(payload)
+        if reason and has_snapshot and cls._trade_day_fetched_at(payload) >= started_at:
+            # A concurrent request recovered while this one was failing.
+            reason = None
+        failed_at = payload.get("refreshFailedAtTs") if isinstance(payload, dict) else None
+        degraded = reason is not None or failed_at is not None
+        status = "stale" if has_snapshot else "unavailable"
+        return {
+            "items": items,
+            "dataStatus": [{
+                "key": cache_key, "dataset": dataset, "source": source_name,
+                "state": status if degraded else "fresh",
+                "tradeDate": trade_day,
+                "lastSuccessAt": (cls._trade_day_fetched_at(payload) or None) if has_snapshot else None,
+                "reason": (reason or "上游数据刷新失败") if degraded else None,
+            }],
+        }
+
+    @classmethod
+    async def _cached_dataset(cls, *, dataset: str, source_name: str, empty=None, **kwargs) -> dict[str, Any]:
+        return await cls._trade_day_response(
+            dataset=dataset, source_name=source_name, empty=empty,
+            cache_key=kwargs["cache_key"], trade_day=kwargs["trade_day"],
+            fetch=lambda: cls._get_trade_day_items(**kwargs),
+        )
+
+    @classmethod
     async def _ensure_pool_fresh(cls, kind: str, source_name: str, source) -> None:
         now = datetime.now(ZoneInfo(settings.APP_TIMEZONE))
         latest = await cls.latest_trading_day()
         key = market_cache.source_key("pools", source_name, market_cache.pool_key(kind, latest))
         payload = await market_cache.get_json(key)
-        if payload is not None:
+        failed_at = payload.get("refreshFailedAtTs", 0) if payload is not None else 0
+        if failed_at and time.time() - failed_at < cls.FAILED_REFRESH_RETRY_SECONDS:
+            return
+        if cls._has_successful_snapshot(payload) and not failed_at:
             after_close = cls._is_after_close(now)
             if source_name == "eastmoney":
                 after_close = after_close or latest != now.strftime("%Y%m%d")
@@ -200,23 +274,13 @@ class MarketDomainService:
                     return
             elif after_close:
                 return
-        if payload is not None and (time.time() - payload.get("fetchedAtTs", 0)) < cls.POOL_FRESH_SECONDS:
+        if cls._has_successful_snapshot(payload) and not failed_at and (time.time() - payload.get("fetchedAtTs", 0)) < cls.POOL_FRESH_SECONDS:
             return
-        try:
-            await cls._single_flight_freshness(
-                f"{source_name}:pool-{kind}",
-                cls.POOL_FRESH_SECONDS,
-                lambda: cls._fetch_and_store_pool(kind, latest, source_name, source),
-            )
-        except Exception as exc:
-            if source_name == "tdxaidata" or isinstance(exc, MarketUpstreamUnavailable):
-                raise
-            logger.exception("market.pool refresh failed, serving empty payload kind=%s day=%s", kind, latest)
-            await market_cache.set_json(
-                key,
-                {"date": latest, "fetchedAtTs": time.time(), "items": []},
-                ttl=cls.EMPTY_MARK_TTL_SECONDS,
-            )
+        await cls._single_flight_freshness(
+            f"{source_name}:pool-{kind}",
+            cls.POOL_FRESH_SECONDS,
+            lambda: cls._fetch_and_store_pool(kind, latest, source_name, source),
+        )
 
     @classmethod
     async def _ensure_pool_backfill(cls, kind: str, day: str, source_name: str, source) -> None:
@@ -225,9 +289,12 @@ class MarketDomainService:
         key = market_cache.source_key("pools", source_name, market_cache.pool_key(kind, day))
         stored = await market_cache.get_json(key)
         if stored is not None:
-            if source_name != "eastmoney" or cls._pool_is_final(day, stored):
-                if isinstance(stored, dict) and stored.get("historyUnavailable"):
-                    raise MarketPoolHistoryUnavailable(stored["historyUnavailable"])
+            if isinstance(stored, dict) and stored.get("historyUnavailable"):
+                raise MarketPoolHistoryUnavailable(stored["historyUnavailable"])
+            failed_at = stored.get("refreshFailedAtTs", 0) if isinstance(stored, dict) else 0
+            if failed_at and time.time() - failed_at < cls.FAILED_REFRESH_RETRY_SECONDS:
+                return
+            if not failed_at and cls._has_successful_snapshot(stored) and (source_name != "eastmoney" or cls._pool_is_final(day, stored)):
                 return
         try:
             items = await source.fetch_pool(kind, f"{day[:4]}-{day[4:6]}-{day[6:8]}")
@@ -236,55 +303,35 @@ class MarketDomainService:
                                         ttl=cls.EMPTY_MARK_TTL_SECONDS)
             raise
         if items or source_name == "eastmoney":
-            await market_cache.set_json(key, {"date": day, "fetchedAtTs": time.time(), "items": items})
+            await market_cache.set_json(key, {"date": day, "fetchedAtTs": time.time(), "fetchSucceeded": True, "items": items})
         else:
-            await market_cache.set_json(key, {"date": day, "items": []}, ttl=cls.EMPTY_MARK_TTL_SECONDS)
+            await market_cache.set_json(key, {"date": day, "fetchedAtTs": time.time(), "fetchSucceeded": True, "items": []}, ttl=cls.EMPTY_MARK_TTL_SECONDS)
 
     @classmethod
     async def _ensure_universe_fresh(cls, source_name: str, source) -> None:
         trade_day = await cls._cache_trade_day()
         key = market_cache.source_key("universe", source_name, market_cache.universe_key_for_day(trade_day))
-        try:
-            await cls._get_trade_day_items(
-                cache_key=key,
-                trade_day=trade_day,
-                label="universe",
-                refresh_seconds=cls.UNIVERSE_FRESH_SECONDS,
-                fetch=source.fetch_universe,
-                freshness_key=f"{source_name}:universe",
-            )
-        except Exception as exc:
-            if source_name == "tdxaidata" or isinstance(exc, MarketUpstreamUnavailable):
-                raise
-            logger.exception("market.universe refresh failed, serving empty payload")
-            await market_cache.set_json(
-                key,
-                {"date": trade_day, "fetchedAtTs": time.time(), "items": []},
-                ttl=cls.EMPTY_MARK_TTL_SECONDS,
-            )
+        await cls._get_trade_day_items(
+            cache_key=key,
+            trade_day=trade_day,
+            label="universe",
+            refresh_seconds=cls.UNIVERSE_FRESH_SECONDS,
+            fetch=source.fetch_universe,
+            freshness_key=f"{source_name}:universe",
+        )
 
     @classmethod
     async def _ensure_surge_fresh(cls, source_name: str, source) -> None:
         trade_day = await cls._cache_trade_day()
         key = market_cache.source_key("surge", source_name, market_cache.surge_key_for_day(trade_day))
-        try:
-            await cls._get_trade_day_items(
-                cache_key=key,
-                trade_day=trade_day,
-                label="surge",
-                refresh_seconds=cls.SURGE_FRESH_SECONDS,
-                fetch=source.fetch_surge,
-                freshness_key=f"{source_name}:surge",
-            )
-        except Exception:
-            if source_name == "tdxaidata":
-                raise
-            logger.exception("market.surge refresh failed, serving empty payload")
-            await market_cache.set_json(
-                key,
-                {"date": trade_day, "fetchedAtTs": time.time(), "items": []},
-                ttl=cls.EMPTY_MARK_TTL_SECONDS,
-            )
+        await cls._get_trade_day_items(
+            cache_key=key,
+            trade_day=trade_day,
+            label="surge",
+            refresh_seconds=cls.SURGE_FRESH_SECONDS,
+            fetch=source.fetch_surge,
+            freshness_key=f"{source_name}:surge",
+        )
 
     @classmethod
     async def get_pool(cls, kind: str, date: str | None = None) -> dict[str, Any]:
@@ -294,17 +341,20 @@ class MarketDomainService:
         latest = await cls.latest_trading_day()
         day = cls._normalize_day(date) or latest
         source_name, source = MarketDataSourceFactory.resolve("pools")
-        if day == latest:
-            await cls._ensure_pool_fresh(kind, source_name, source)
-        else:
-            await cls._ensure_pool_backfill(kind, day, source_name, source)
-
         key = market_cache.source_key("pools", source_name, market_cache.pool_key(kind, day))
-        payload = await market_cache.get_json(key) or {}
-        return {
-            "date": str(payload.get("date") or day),
-            "items": payload.get("items") or [],
-        }
+
+        async def load():
+            if day == latest:
+                await cls._ensure_pool_fresh(kind, source_name, source)
+            else:
+                await cls._ensure_pool_backfill(kind, day, source_name, source)
+            return cls._trade_day_items_from_payload(await market_cache.get_json(key))
+
+        result = await cls._trade_day_response(
+            dataset=f"pool_{kind}", source_name=source_name, cache_key=key,
+            trade_day=day, fetch=load,
+        )
+        return {"date": day, **result}
 
     @classmethod
     async def get_pools_batch(cls, dates: list[str], kinds: list[str] | None = None) -> dict[str, Any]:
@@ -335,6 +385,7 @@ class MarketDomainService:
             kind: {}
             for kind in cls.POOL_KINDS
         }
+        statuses = []
         for index, row in enumerate(rows):
             if isinstance(row, MarketPoolHistoryUnavailable):
                 continue
@@ -343,36 +394,46 @@ class MarketDomainService:
             day = normalized_dates[index // len(safe_kinds)]
             kind = safe_kinds[index % len(safe_kinds)]
             grouped[kind][day] = row.get("items") or []
+            statuses.extend(row.get("dataStatus") or [])
 
         return {
             "ztByDate": grouped["zt"],
             "zbByDate": grouped["zb"],
             "dtByDate": grouped["dt"],
+            "dataStatus": statuses,
         }
 
     @classmethod
     async def get_universe(cls) -> dict[str, Any]:
         source_name, source = MarketDataSourceFactory.resolve("universe")
-        await cls._ensure_universe_fresh(source_name, source)
         trade_day = await cls._cache_trade_day()
         key = market_cache.source_key("universe", source_name, market_cache.universe_key_for_day(trade_day))
-        payload = await market_cache.get_json(key) or {}
-        return {
-            "date": payload.get("date") or trade_day,
-            "items": payload.get("items") or [],
-        }
+
+        async def load():
+            await cls._ensure_universe_fresh(source_name, source)
+            return cls._trade_day_items_from_payload(await market_cache.get_json(key))
+
+        result = await cls._trade_day_response(
+            dataset="universe", source_name=source_name, cache_key=key,
+            trade_day=trade_day, fetch=load,
+        )
+        return {"date": trade_day, **result}
 
     @classmethod
     async def get_surge(cls) -> dict[str, Any]:
         source_name, source = MarketDataSourceFactory.resolve("surge")
-        await cls._ensure_surge_fresh(source_name, source)
         trade_day = await cls._cache_trade_day()
         key = market_cache.source_key("surge", source_name, market_cache.surge_key_for_day(trade_day))
-        payload = await market_cache.get_json(key) or {}
-        return {
-            "date": payload.get("date") or trade_day,
-            "items": payload.get("items") or [],
-        }
+
+        async def load():
+            await cls._ensure_surge_fresh(source_name, source)
+            return cls._trade_day_items_from_payload(await market_cache.get_json(key))
+
+        result = await cls._trade_day_response(
+            dataset="surge", source_name=source_name, cache_key=key,
+            trade_day=trade_day, fetch=load,
+        )
+        return {"date": trade_day, **result}
 
     @classmethod
     async def get_latest_context(cls) -> dict[str, Any]:
@@ -406,6 +467,10 @@ class MarketDomainService:
             "conceptIndex": concept_index,
             "baseUniverse": universe_result.get("items") or [],
             "trendUniverse": universe_result.get("items") or [],
+            "dataStatus": [
+                status for result in (zt_result, zb_result, dt_result, surge_result, universe_result)
+                for status in result.get("dataStatus", [])
+            ],
         }
 
     @staticmethod
@@ -488,7 +553,8 @@ class MarketDomainService:
         cache_key = market_cache.source_key(
             "fundflow", source_name, market_cache.fundflow_key(code_list, safe_days, trade_day)
         )
-        items = await cls._get_trade_day_items(
+        return await cls._cached_dataset(
+            dataset="fundflow", source_name=source_name, empty={},
             cache_key=cache_key,
             trade_day=trade_day,
             label="fundflow",
@@ -496,14 +562,14 @@ class MarketDomainService:
             fetch=lambda: source.fetch_fundflow(code_list, safe_days),
             freshness_key=f"{source_name}:fundflow:{safe_days}",
         )
-        return {"items": items}
 
     @classmethod
     async def get_trending(cls) -> dict[str, Any]:
         source_name, source = MarketDataSourceFactory.resolve("trending")
         trade_day = await cls._cache_trade_day()
         cache_key = market_cache.source_key("trending", source_name, market_cache.trending_key(trade_day))
-        items = await cls._get_trade_day_items(
+        result = await cls._cached_dataset(
+            dataset="trending", source_name=source_name,
             cache_key=cache_key,
             trade_day=trade_day,
             label="trending",
@@ -511,14 +577,15 @@ class MarketDomainService:
             fetch=source.fetch_trending,
             freshness_key=f"{source_name}:trending",
         )
-        return {"items": cls._normalize_trending_items(items)}
+        return {**result, "items": cls._normalize_trending_items(result["items"])}
 
     @classmethod
     async def get_plate_members(cls, plate_id: str) -> dict[str, Any]:
         source_name, source = MarketDataSourceFactory.resolve("members")
         trade_day = await cls._cache_trade_day()
         cache_key = market_cache.source_key("members", source_name, market_cache.members_key(plate_id, trade_day))
-        items = await cls._get_trade_day_items(
+        return await cls._cached_dataset(
+            dataset="members", source_name=source_name,
             cache_key=cache_key,
             trade_day=trade_day,
             label="members",
@@ -526,7 +593,6 @@ class MarketDomainService:
             fetch=lambda: source.fetch_members(plate_id),
             freshness_key=f"{source_name}:members:{plate_id}",
         )
-        return {"items": items}
 
     @classmethod
     async def get_plate_index(cls, plate_id: str, count: int) -> dict[str, Any]:
@@ -536,7 +602,8 @@ class MarketDomainService:
         cache_key = market_cache.source_key(
             "plate_index", source_name, market_cache.plate_index_key(plate_id, safe_count, trade_day)
         )
-        items = await cls._get_trade_day_items(
+        return await cls._cached_dataset(
+            dataset="plate_index", source_name=source_name,
             cache_key=cache_key,
             trade_day=trade_day,
             label="plate_index",
@@ -544,7 +611,6 @@ class MarketDomainService:
             fetch=lambda: source.fetch_plate_index(plate_id, safe_count),
             freshness_key=f"{source_name}:plate_index:{plate_id}:{safe_count}",
         )
-        return {"items": items}
 
     @classmethod
     async def get_payoff(cls, kind: str, date: str | None = None) -> dict[str, Any]:

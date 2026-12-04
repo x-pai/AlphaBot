@@ -275,13 +275,13 @@ class TestMarketDomainServiceCaching:
         assert "market.cache hit label=quotes" in caplog.text
 
     @pytest.mark.asyncio
-    async def test_get_pool_returns_empty_when_refresh_fails_even_with_existing_cache(self, monkeypatch):
+    async def test_get_pool_preserves_success_when_refresh_fails(self, monkeypatch):
         latest_day = "20260831"
-        cache_key = market_cache.pool_key("zt", latest_day)
+        cache_key = market_cache.source_key("pools", "xgb", market_cache.pool_key("zt", latest_day))
         stored = {
             cache_key: {
             "date": latest_day,
-            "fetchedAtTs": 0,
+            "fetchedAtTs": 1,
             "items": [{"code": "000001", "name": "PingAn"}],
         }
         }
@@ -295,20 +295,26 @@ class TestMarketDomainServiceCaching:
         async def fake_set_json(key: str, value, ttl=None):
             stored[key] = value
 
+        async def fake_mark_failed(key, payload, failed_at):
+            stored[key] = {**payload, "refreshFailedAtTs": failed_at}
+
         async def fake_single_flight_freshness(key, min_interval, fetch):
             raise RuntimeError("upstream failure")
 
         monkeypatch.setattr(MarketDomainService, "latest_trading_day", fake_latest_trading_day)
         monkeypatch.setattr(market_cache, "get_json", fake_get_json)
         monkeypatch.setattr(market_cache, "set_json", fake_set_json)
+        monkeypatch.setattr(market_cache, "mark_refresh_failed", fake_mark_failed)
+        monkeypatch.setattr(MarketDomainService, "_is_after_close", lambda now: False)
         monkeypatch.setattr(MarketDomainService, "_single_flight_freshness", fake_single_flight_freshness)
 
         payload = await MarketDomainService.get_pool("zt", latest_day)
 
-        assert payload == {
-            "date": latest_day,
-            "items": [],
-        }
+        assert payload["date"] == latest_day
+        assert payload["items"] == [{"code": "000001", "name": "PingAn"}]
+        assert payload["dataStatus"][0]["state"] == "stale"
+        assert payload["dataStatus"][0]["lastSuccessAt"] == 1
+        assert stored[cache_key]["fetchedAtTs"] == 1
 
     @pytest.mark.asyncio
     async def test_get_latest_context_returns_empty_pool_when_refresh_fails_without_cache(self, monkeypatch):

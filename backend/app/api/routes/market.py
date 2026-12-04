@@ -60,7 +60,7 @@ async def get_source_info():
     return api_response(data={
         "source": settings.DEFAULT_MARKET_DATA_SOURCE,
         "bindings": bindings,
-        "cacheNamespace": f"market-v4-{fingerprint}",
+        "cacheNamespace": f"market-v5-{fingerprint}",
         "notice": ("通达信数据；异动、趋势、强势股及成交额预测按本地规则计算。"
                    "为控制调用成本，人气榜及历史股票池/历史榜单自动回补已暂停，依赖历史的分析暂不可用。实时候选详情最多查询 100 只，超限明确报错。未提供原情绪指标和编辑催化文本。") if tdx else None,
         "unavailable": ["emotion_intraday", "emotion_short", "editorial_catalysts", "payoff_hot", "historical_pools", "historical_payoff"] if tdx else [],
