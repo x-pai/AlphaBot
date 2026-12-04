@@ -1,7 +1,7 @@
 # tdxaidata 市场数据源
 
 `DEFAULT_MARKET_DATA_SOURCE=tdxaidata` 全量接管市场工厂的 12 个数据集和交易日历。
-和股票域的 `DEFAULT_DATA_SOURCE=tdx`、`TDX_API_BASE_URL` 独立。TDX 模式禁止绑定 XGB/THS，缺失或失败不自动回退旧源。
+和股票域的 `DEFAULT_DATA_SOURCE=tdx`、`TDX_API_BASE_URL` 独立。TDX 模式禁止绑定其他来源（腾讯/东财/同花顺），缺失或失败不自动回退。
 
 ## 本轮成本修正（2026-09-22）
 
@@ -96,7 +96,7 @@ cd ../frontend
 脚本只读市场数据，不输出 Key。实时验收覆盖当前允许的数据集并校验响应模型，明确跳过已暂停的人气榜。`--history` 直接退出，不发起 SDK 请求；不能用于绕过成本限制。Key 恢复及成本规则确认前，不运行真实验收命令。
 可用 `--payoff` 重测强势/大面，`--diagnose`（探测脚本）核对 SDK 日期及字段。
 
-回滚：恢复 `DEFAULT_MARKET_DATA_SOURCE=xgb`，清空或恢复原显式绑定，重启后端。无需删除其他来源缓存。
+回滚：恢复 `DEFAULT_MARKET_DATA_SOURCE=tencent`，清空或恢复原显式绑定，重启后端。无需删除其他来源缓存。
 
 ## 成本修正前的验证记录（2026-09-22，留档）
 

@@ -309,7 +309,7 @@ export async function loadPlateUniverse(): Promise<PlateFlow[]> {
   }
 }
 
-// ── 涨停 / 炸板 / 跌停池（xgb pool/detail，date 支持历史回看） ──
+// ── 涨停 / 炸板 / 跌停池（后端 /market/pool，date 支持历史回看） ──
 
 function hyphenDate(yyyymmdd: string): string {
   return /^\d{8}$/.test(yyyymmdd)
@@ -512,7 +512,7 @@ export function buildConceptIndex(stocks: ConceptIndexStock[]): Map<string, stri
   return index;
 }
 
-// ── 催化层：趋势板块（XGB 为编辑推荐；腾讯/通达信为规则计算并在描述中注明；仅作主线卡片展示与加分，不参与事实数据） ──
+// ── 催化层：趋势板块（规则计算并在描述中注明；仅作主线卡片展示与加分，不参与事实数据） ──
 
 export type TrendingPlate = {
   /** 板块 ID，与同来源板块宇宙的 code 同源可直接匹配（trending 默认跟随板块目录来源） */
@@ -545,7 +545,7 @@ export async function loadTrendingPlates(): Promise<TrendingPlate[]> {
 
 const NON_PLATE_CONCEPTS = new Set(['其他', 'ST股', '未分类']);
 
-/** 逻辑用概念标签：优先 xgb concepts，缺省回退 reason（主概念名），无效名返回空数组 */
+/** 逻辑用概念标签：优先 concepts，缺省回退 reason（主概念名），无效名返回空数组 */
 export function stockConcepts(stock: Pick<TopicStock, 'concepts' | 'reason'>): string[] {
   if (stock.concepts && stock.concepts.length > 0) return stock.concepts;
   const reason = stock.reason?.trim();
@@ -555,7 +555,7 @@ export function stockConcepts(stock: Pick<TopicStock, 'concepts' | 'reason'>): s
 
 export type QuoteSnapshot = { name: string; price: number | null; change: number | null };
 
-/** 批量实时报价（xgb stock/data），用于观察池盘中排序 */
+/** 批量实时报价（后端 /market/quotes），用于观察池盘中排序 */
 export async function loadQuoteList(codes: string[]): Promise<Map<string, QuoteSnapshot>> {
   try {
     return await cached<Map<string, QuoteSnapshot>>(

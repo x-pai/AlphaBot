@@ -19,10 +19,10 @@ from app.services.user_service import UserService
 
 
 @pytest.fixture(autouse=True)
-def legacy_market_source(monkeypatch):
+def default_market_source(monkeypatch):
     from app.core.config import settings
     from app.services.market_data_sources.factory import MarketDataSourceFactory
-    monkeypatch.setattr(settings, "DEFAULT_MARKET_DATA_SOURCE", "xgb")
+    monkeypatch.setattr(settings, "DEFAULT_MARKET_DATA_SOURCE", "tencent")
     monkeypatch.setattr(MarketDataSourceFactory, "_explicit_bindings", {})
 
 
@@ -222,7 +222,7 @@ class TestMarketDomainServiceCaching:
     async def test_quotes_uses_cache_after_first_fetch(self, monkeypatch, caplog):
         calls = {"count": 0}
         latest_day = "20260831"
-        cache_key = market_cache.source_key("quotes", "xgb", market_cache.quotes_key(["000001", "600000"], latest_day))
+        cache_key = market_cache.source_key("quotes", "tencent", market_cache.quotes_key(["000001", "600000"], latest_day))
 
         async def fake_get_json(key: str):
             assert key == cache_key
@@ -256,7 +256,7 @@ class TestMarketDomainServiceCaching:
         monkeypatch.setattr(market_cache, "cached_call", fake_cached_call)
         monkeypatch.setattr(
             "app.services.market_domain_service.MarketDataSourceFactory.resolve",
-            lambda dataset: ("xgb", FakeSource()),
+            lambda dataset: ("tencent", FakeSource()),
         )
 
         async def fake_cache_trade_day():
@@ -277,7 +277,7 @@ class TestMarketDomainServiceCaching:
     @pytest.mark.asyncio
     async def test_get_pool_preserves_success_when_refresh_fails(self, monkeypatch):
         latest_day = "20260831"
-        cache_key = market_cache.source_key("pools", "xgb", market_cache.pool_key("zt", latest_day))
+        cache_key = market_cache.source_key("pools", "eastmoney", market_cache.pool_key("zt", latest_day))
         stored = {
             cache_key: {
             "date": latest_day,
@@ -361,7 +361,7 @@ class TestMarketDomainServiceCaching:
     @pytest.mark.asyncio
     async def test_universe_refreshes_existing_intraday_cache_by_overwrite(self, monkeypatch):
         latest_day = "20260831"
-        cache_key = market_cache.source_key("universe", "xgb", market_cache.universe_key_for_day(latest_day))
+        cache_key = market_cache.source_key("universe", "tencent", market_cache.universe_key_for_day(latest_day))
         stored = {
             cache_key: {
                 "date": latest_day,
@@ -385,7 +385,7 @@ class TestMarketDomainServiceCaching:
             return False
 
         async def fake_single_flight_freshness(key, min_interval, fetch):
-            assert key == "xgb:universe"
+            assert key == "tencent:universe"
             assert min_interval == MarketDomainService.UNIVERSE_FRESH_SECONDS
             await fetch()
 
@@ -400,7 +400,7 @@ class TestMarketDomainServiceCaching:
         monkeypatch.setattr(market_cache, "overwrite_json", fake_overwrite_json)
         monkeypatch.setattr(
             "app.services.market_domain_service.MarketDataSourceFactory.resolve",
-            lambda dataset: ("xgb", FakeSource()),
+            lambda dataset: ("tencent", FakeSource()),
         )
 
         payload = await MarketDomainService.get_universe()
@@ -411,7 +411,7 @@ class TestMarketDomainServiceCaching:
     @pytest.mark.asyncio
     async def test_surge_skips_refresh_after_close_when_cache_exists(self, monkeypatch):
         latest_day = "20260831"
-        cache_key = market_cache.source_key("surge", "xgb", market_cache.surge_key_for_day(latest_day))
+        cache_key = market_cache.source_key("surge", "tencent", market_cache.surge_key_for_day(latest_day))
         stored = {
             cache_key: {
                 "date": latest_day,
@@ -445,7 +445,7 @@ class TestMarketDomainServiceCaching:
     @pytest.mark.asyncio
     async def test_plate_members_backfill_latest_trade_day_on_first_weekend_request(self, monkeypatch):
         latest_day = "20260828"
-        cache_key = market_cache.source_key("members", "xgb", market_cache.members_key("885001", latest_day))
+        cache_key = market_cache.source_key("members", "tencent", market_cache.members_key("885001", latest_day))
         stored: dict[str, dict] = {}
 
         async def fake_cache_trade_day():
@@ -475,46 +475,13 @@ class TestMarketDomainServiceCaching:
         monkeypatch.setattr(market_cache, "cached_call", fake_cached_call)
         monkeypatch.setattr(
             "app.services.market_domain_service.MarketDataSourceFactory.resolve",
-            lambda dataset: ("xgb", FakeSource()),
+            lambda dataset: ("tencent", FakeSource()),
         )
 
         payload = await MarketDomainService.get_plate_members("885001")
 
         assert stored[cache_key]["date"] == latest_day
         assert payload["items"] == [{"code": "000001", "name": "PingAn"}]
-
-    @pytest.mark.asyncio
-    async def test_fundflow_reuses_frozen_trade_day_cache_after_close(self, monkeypatch):
-        latest_day = "20260828"
-        cache_key = market_cache.source_key("fundflow", "xgb", market_cache.fundflow_key(["000001"], 5, latest_day))
-        stored = {
-            cache_key: {
-                "date": latest_day,
-                "fetchedAtTs": 0,
-                "items": {"000001": [{"date": latest_day, "netInflow": 1.0}]},
-            }
-        }
-
-        async def fake_cache_trade_day():
-            return latest_day
-
-        async def fake_is_closed_window():
-            return True
-
-        async def fake_get_json(key: str):
-            return stored.get(key)
-
-        async def fail_single_flight_freshness(*args, **kwargs):
-            raise AssertionError("should not refresh frozen trade-day cache")
-
-        monkeypatch.setattr(MarketDomainService, "_cache_trade_day", fake_cache_trade_day)
-        monkeypatch.setattr(MarketDomainService, "_is_closed_window", fake_is_closed_window)
-        monkeypatch.setattr(MarketDomainService, "_single_flight_freshness", fail_single_flight_freshness)
-        monkeypatch.setattr(market_cache, "get_json", fake_get_json)
-
-        payload = await MarketDomainService.get_fundflow("000001", 5)
-
-        assert payload["items"] == {"000001": [{"date": latest_day, "netInflow": 1.0}]}
 
     @pytest.mark.asyncio
     async def test_payoff_drawdown_accepts_legacy_list_cache_shape(self, monkeypatch):

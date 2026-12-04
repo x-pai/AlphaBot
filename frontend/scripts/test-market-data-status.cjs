@@ -18,7 +18,7 @@ function load(name, dependencies = {}) {
 }
 
 function status(key, state = 'stale', lastSuccessAt = 1796356800) {
-  return { key, dataset: 'surge', source: 'xgb', state, lastSuccessAt };
+  return { key, dataset: 'surge', source: 'tencent', state, lastSuccessAt };
 }
 
 test('recovery clears only its own resource and retains other failures', () => {

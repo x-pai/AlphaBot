@@ -1,4 +1,4 @@
-"""市场数据源工厂：tdxaidata 全量切换；旧来源保留原有按数据集配置。"""
+"""市场数据源工厂：默认按数据集绑定腾讯/东财/同花顺；tdxaidata 为严格全量切换。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from app.services.market_data_sources.eastmoney import EastmoneyMarketDataSource
 from app.services.market_data_sources.ths import ThsMarketDataSource
 from app.services.market_data_sources.tdxaidata import TdxAiDataMarketDataSource
 from app.services.market_data_sources.tencent import TencentMarketDataSource
-from app.services.market_data_sources.xgb import XgbMarketDataSource
 
 
 class MarketDataSourceConfigurationError(ValueError):
@@ -19,10 +18,9 @@ class MarketDataSourceConfigurationError(ValueError):
 
 
 class MarketDataSourceFactory:
-    """tdxaidata 严格全量切换；其他默认来源保留历史配置兼容。"""
+    """tdxaidata 严格全量切换；其他情况按 默认来源 → 显式绑定 → 跟随板块目录 → 默认绑定 解析。"""
 
     _source_classes: Dict[str, Type[MarketDataSourceBase]] = {
-        "xgb": XgbMarketDataSource,
         "eastmoney": EastmoneyMarketDataSource,
         "ths": ThsMarketDataSource,
         "tdxaidata": TdxAiDataMarketDataSource,
@@ -30,23 +28,22 @@ class MarketDataSourceFactory:
     }
     _instances: Dict[str, MarketDataSourceBase] = {}
 
-    # 无配置时保留项目当前的来源选择。
-    _legacy_bindings: Dict[str, str] = {
-        "pools": "xgb",
-        "universe": "xgb",
-        "surge": "xgb",
-        "quotes": "xgb",
-        "fundflow": "xgb",
-        "trending": "xgb",
-        "members": "xgb",
-        "plate_index": "xgb",
-        "payoff_strong": "xgb",
+    # 无显式绑定、且默认来源不支持该数据集时的来源。
+    _default_bindings: Dict[str, str] = {
+        "quotes": "tencent",
+        "universe": "tencent",
+        "members": "tencent",
+        "plate_index": "tencent",
+        "surge": "tencent",
+        "trending": "tencent",
+        "pools": "eastmoney",
+        "payoff_strong": "eastmoney",
         "turnover": "ths",
         "payoff_hot": "ths",
         "payoff_drawdown": "ths",
     }
     _explicit_bindings: Dict[str, str] = {}
-    _tencent_default_bindings = {"quotes": "tencent", "pools": "eastmoney", "payoff_strong": "eastmoney"}
+    # 板块目录、成分股与板块日线共用一套板块代码，最终解析结果必须同源。
     _board_datasets = frozenset({"universe", "members", "plate_index"})
     # 派生数据集：板块代码来自 universe，必须与其同源，不可单独绑定。
     _derived_bindings: Dict[str, str] = {"plate_fundflow": "universe"}
@@ -68,7 +65,7 @@ class MarketDataSourceFactory:
             if dataset not in cls._source_classes[source_name].SUPPORTED_DATASETS:
                 raise MarketDataSourceConfigurationError(f"{source_name} does not support {dataset}")
             return source_name
-        if dataset not in cls._legacy_bindings:
+        if dataset not in cls._default_bindings:
             raise MarketDataSourceConfigurationError(f"unknown market dataset: {dataset}")
 
         default_name = settings.DEFAULT_MARKET_DATA_SOURCE.strip().lower()
@@ -97,13 +94,9 @@ class MarketDataSourceFactory:
             if dataset in cls._source_classes[universe_source].SUPPORTED_DATASETS:
                 return universe_source
 
-        if default_name == "tencent":
-            return cls._tencent_default_bindings.get(dataset, cls._legacy_bindings[dataset])
-
-        default_class = cls._source_classes[default_name]
-        if dataset in default_class.SUPPORTED_DATASETS:
+        if dataset in cls._source_classes[default_name].SUPPORTED_DATASETS:
             return default_name
-        return cls._legacy_bindings[dataset]
+        return cls._default_bindings[dataset]
 
     @classmethod
     def resolve(cls, dataset: str) -> tuple[str, MarketDataSourceBase]:
@@ -130,7 +123,7 @@ class MarketDataSourceFactory:
                 raise MarketDataSourceConfigurationError(
                     f"{dataset} 跟随 {cls._derived_bindings[dataset]} 的来源，不可单独绑定"
                 )
-            if dataset not in cls._legacy_bindings:
+            if dataset not in cls._default_bindings:
                 raise MarketDataSourceConfigurationError(f"unknown market dataset in bindings: {dataset!r}")
             if not isinstance(source_name, str):
                 raise MarketDataSourceConfigurationError(f"source for {dataset!r} must be a string")
@@ -146,15 +139,24 @@ class MarketDataSourceFactory:
             name != "tdxaidata" for name in validated.values()
         ):
             raise MarketDataSourceConfigurationError("tdxaidata full switch forbids mixed source bindings")
-        tencent_boards = {dataset for dataset in cls._board_datasets if validated.get(dataset) == "tencent"}
-        if tencent_boards and tencent_boards != cls._board_datasets:
-            raise MarketDataSourceConfigurationError("腾讯板块目录、成分股与板块日线须使用同一套板块代码，请同时绑定 universe、members 和 plate_index")
+        previous = cls._explicit_bindings
         cls._explicit_bindings = validated
+        try:
+            board_sources = {cls._resolve_name(dataset) for dataset in cls._board_datasets}
+            if len(board_sources) > 1:
+                raise MarketDataSourceConfigurationError(
+                    "板块目录、成分股与板块日线须使用同一来源（同一套板块代码），"
+                    f"当前解析为 {sorted(board_sources)}，请让 universe、members、plate_index 同源"
+                )
+            cls.current_bindings()
+        except MarketDataSourceConfigurationError:
+            cls._explicit_bindings = previous
+            raise
 
     @classmethod
     def current_bindings(cls) -> Dict[str, str]:
         """返回所有数据集当前实际解析到的来源。"""
-        return {dataset: cls._resolve_name(dataset) for dataset in (*cls._legacy_bindings, *cls._derived_bindings)}
+        return {dataset: cls._resolve_name(dataset) for dataset in (*cls._default_bindings, *cls._derived_bindings)}
 
     @classmethod
     async def aclose(cls) -> None:

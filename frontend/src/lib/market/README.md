@@ -117,7 +117,6 @@
 | `/market/universe` -> `market:universe` | `45s` single-flight | `24h` | 后端只在过冷或缺失时回源 |
 | `/market/surge` -> `market:surge` | `45s` single-flight | `24h` | 与宇宙相同策略 |
 | `/market/quotes` -> `market:quotes:{sha1(symbols)}` | 请求合并 + 参数归一 key | `20s` | 批量行情按代码集缓存 |
-| `/market/fundflow` -> `market:fundflow:{sha1}:{days}` | 请求合并 + 参数归一 key | 盘中 `3m`，收盘后 `48h` | 资金流按代码集和窗口缓存 |
 | `/market/plate-members` -> `market:members:{plateId}` | 命中即返回 | 盘中 `2m`，收盘后 `24h` | 板块成分与行情合成结果缓存 |
 | `/market/plate-index` -> `market:plate-index:{plateId}:{count}` | 命中即返回 | 盘中 `5m`，收盘后 `24h` | 板块指数日线缓存 |
 | `/market/trending` -> `market:trending` | 命中即返回 | `15m` | 趋势推荐缓存 |
@@ -131,7 +130,7 @@
 - **最新上下文**：`/market/context/latest` 只聚合最新交易日必需数据，不单独落 Redis，直接复用池子 / 宇宙 / 异动现有缓存键。
 - **批量池子**：前端改为“历史窗 1 笔 + 最新窗 1 笔”。历史窗走 `/market/pools/batch` 的 `zt/zb` 批量请求并缓存 `7d`；最新窗走 `zt/zb/dt` 批量请求并缓存 `20s`。
 - **strategy 文件源**：`backend/data/strategy/private.defaults.json` 为空或缺失时会自动生成默认私有策略；后端 `/market/strategy` 直接读写该文件，不再经过 Redis。
-- **动态 TTL**：`plate-members`、`plate-index`、`fundflow`、`plate-fundflow` 这几类含盘中变化字段的接口，后端改成盘中短 TTL、收盘后长 TTL；避免前端在主动刷新时仍被后端长缓存挡住。
+- **动态 TTL**：`plate-members`、`plate-index`、`plate-fundflow` 这几类含盘中变化字段的接口，后端改成盘中短 TTL、收盘后长 TTL；避免前端在主动刷新时仍被后端长缓存挡住。
 - **主线三卡**：`mainline.ts` 多维打分选卡，组合了攻击性、梯队、空间地位、资金、持续性、封板质量与催化项。具体权重口径见对应代码注释。
 - **板块资金流历史**：一次请求 `/market/plate-fundflow`，`plate_fundflow` 自动跟随 `universe` 的来源（板块代码同源，不可单独绑定），服务端上限 10 日。腾讯来源取官方板块主力净额（主力 = 超大单 + 大单），净占比 = 主力净额 / 成交额（与东财、同花顺主力净占比同口径），分档字段为 `null`，资金强度按定义平替：大单分量取主力净占比，防守分量取散户净占比 = −主力净占比（散户净额恒等于 −主力净额）；后端把历史按交易日缓存（每板块每天一次），盘中每 3 分钟只刷新当日（一次上游请求）；其他来源由后端按成分股个股资金流聚合，净占比 = 净额 / 该档流入流出之和，含分档。
 - **候选留痕**：趋势界面每日把候选板块名单写入 IDB（`market:trendCandidates:{day}`，30 天），趋势视图读前 5 个交易日的快照计算“近 5 日跌出候选”；这份留痕只在本地 App 打开时积累，没有本地快照的日期自然缺失。

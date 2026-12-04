@@ -18,22 +18,26 @@ from app.services.market_domain_service import MarketDomainService
 from app.services.trading_calendar_service import TradingCalendarService
 
 
-def test_default_migration_preserves_funds_and_keeps_tencent_board_ids_together(monkeypatch):
+def test_default_bindings_need_no_config_and_keep_board_datasets_on_one_source(monkeypatch):
     monkeypatch.setattr(settings, "DEFAULT_MARKET_DATA_SOURCE", "tencent")
     monkeypatch.setattr(MarketDataSourceFactory, "_explicit_bindings", {})
     bindings = MarketDataSourceFactory.current_bindings()
-    assert bindings["quotes"] == "tencent"
-    assert bindings["pools"] == bindings["payoff_strong"] == "eastmoney"
-    assert all(bindings[key] == "xgb" for key in ("fundflow", "surge", "trending", "universe", "members", "plate_index"))
-    with pytest.raises(MarketDataSourceConfigurationError, match="同时绑定"):
-        MarketDataSourceFactory.reconfigure({"members": "tencent"})
-    assert MarketDataSourceFactory.current_bindings() == bindings
-    group = {key: "tencent" for key in ("universe", "members", "plate_index")}
-    MarketDataSourceFactory.reconfigure(group)
-    # plate_fundflow、surge、trending 跟随 universe 一起切到腾讯
-    assert MarketDataSourceFactory.current_bindings() == {
-        **bindings, **group, "plate_fundflow": "tencent", "surge": "tencent", "trending": "tencent",
+    assert bindings == {
+        "quotes": "tencent", "universe": "tencent", "members": "tencent", "plate_index": "tencent",
+        "plate_fundflow": "tencent", "surge": "tencent", "trending": "tencent",
+        "pools": "eastmoney", "payoff_strong": "eastmoney",
+        "turnover": "ths", "payoff_hot": "ths", "payoff_drawdown": "ths",
     }
+    assert "fundflow" not in bindings  # 个股资金流已下线
+    # 板块三件套最终解析必须同源；拆开绑定被拒绝且不留下部分配置
+    with pytest.raises(MarketDataSourceConfigurationError, match="同一来源"):
+        MarketDataSourceFactory.reconfigure({"members": "tdxaidata"})
+    assert MarketDataSourceFactory.current_bindings() == bindings
+    # 旧部署的整组腾讯绑定仍然有效（与默认一致）
+    MarketDataSourceFactory.reconfigure({key: "tencent" for key in ("universe", "members", "plate_index")})
+    assert MarketDataSourceFactory.current_bindings() == bindings
+    with pytest.raises(MarketDataSourceConfigurationError, match="unknown"):
+        MarketDataSourceFactory.reconfigure({"quotes": "xgb"})
 
 
 async def test_tencent_preserves_quote_and_index_units_and_declares_actual_board_breadth(monkeypatch):

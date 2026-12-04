@@ -102,7 +102,7 @@ type LatestMarketContext = {
   latestDt: TopicStock[];
   surge: Awaited<ReturnType<typeof fetchLatestMarketContext>>['surge'];
   conceptIndex: Map<string, string[]>;
-  /** 全量板块宇宙（xgb 两笔请求覆盖，priorityNames 补拉机制已移除） */
+  /** 全量板块宇宙（priorityNames 补拉机制已移除） */
   baseUniverse: PlateFlow[];
   trendUniverse: PlateFlow[];
 };

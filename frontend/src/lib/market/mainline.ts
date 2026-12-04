@@ -11,7 +11,7 @@
  * - 资金    ≤25：板块净流入与户均净流入的组内百分位（消除板块体量差）
  * - 持续性  ≤25：近 5 个交易日（不含当日）题材在榜天数 ×3 + 累计涨停 ×0.5
  * - 质量    ≤10：早盘(≤10:00)封板占比 ×8 + 封单合计(封顶 20 亿) ×0.1 − 炸板次数(封顶 6)
- * - 催化    +12：命中趋势板块（XGB 编辑推荐；腾讯为规则计算：20 日、5 日上涨且 5 日主力净流入为正）
+ * - 催化    +12：命中趋势板块（规则计算：20 日、5 日上涨且 5 日主力净流入为正）
  * 全部参数见 strategy.ts 的 mainline 节点。
  */
 import { getPlateMemberCount, stockConcepts, type PlateFlow, type TopicStock, type TrendingPlate } from './api';

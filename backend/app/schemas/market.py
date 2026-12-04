@@ -156,30 +156,6 @@ class QuotesData(BaseModel):
     items: dict[str, QuoteItem] = Field(default_factory=dict)
 
 
-class FundflowRow(BaseModel):
-    prodCode: str
-    date: str
-    mainIn: float
-    mainOut: float
-    netInflow: float
-    superIn: float
-    superOut: float
-    netSuper: float
-    bigIn: float
-    bigOut: float
-    netBig: float
-    mediumIn: float
-    mediumOut: float
-    netMedium: float
-    smallIn: float
-    smallOut: float
-    netSmall: float
-
-
-class FundflowData(MarketDataHealth):
-    items: dict[str, list[FundflowRow]] = Field(default_factory=dict)
-
-
 class PlateFundflowItem(BaseModel):
     """板块逐日资金流：金额单位亿，占比单位 %；分档字段在来源只提供主力口径时为 null。"""
 

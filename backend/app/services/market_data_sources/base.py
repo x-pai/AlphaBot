@@ -321,7 +321,7 @@ class MarketDataSourceBase(ABC):
         raise NotImplementedError
 
     async def fetch_fundflow(self, codes: List[str], days: int) -> Dict[str, List[FundflowRow]]:
-        """个股逐日资金流（day_count 上限 10），按 6 位代码键控。"""
+        """个股逐日资金流（day_count 上限 10），按代码键控。不对外提供，仅供板块资金流按成分股聚合。"""
         raise NotImplementedError
 
     async def fetch_members(self, plate_id: str) -> List[MemberItem]:

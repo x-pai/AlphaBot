@@ -11,11 +11,11 @@ from app.services.market_domain_service import MarketDomainService as Service
 
 DAY = "20261204"
 CASES = [
-    ("pool_zt", "xgb", "get_pool", ("zt",), "pools", market_cache.pool_key("zt", DAY)),
+    ("pool_zt", "eastmoney", "get_pool", ("zt",), "pools", market_cache.pool_key("zt", DAY)),
     ("universe", "tencent", "get_universe", (), "universe", market_cache.universe_key_for_day(DAY)),
-    ("surge", "xgb", "get_surge", (), "surge", market_cache.surge_key_for_day(DAY)),
-    ("fundflow", "xgb", "get_fundflow", ("600000", 5), "fundflow", market_cache.fundflow_key(["600000"], 5, DAY)),
-    ("trending", "xgb", "get_trending", (), "trending", market_cache.trending_key(DAY)),
+    ("surge", "tencent", "get_surge", (), "surge", market_cache.surge_key_for_day(DAY)),
+    ("plate_fundflow", "tencent", "get_plate_fundflow", ("pt02GN2417", 10), "plate_fundflow", market_cache.plate_fundflow_key("pt02GN2417", 10, DAY)),
+    ("trending", "tencent", "get_trending", (), "trending", market_cache.trending_key(DAY)),
     ("members", "tencent", "get_plate_members", ("pt02GN2417",), "members", market_cache.members_key("pt02GN2417", DAY)),
     ("plate_index", "tencent", "get_plate_index", ("pt02GN2417", 12), "plate_index", market_cache.plate_index_key("pt02GN2417", 12, DAY)),
 ]
@@ -23,7 +23,7 @@ CASES = [
 
 @pytest.fixture
 def market(monkeypatch):
-    state = SimpleNamespace(now=1_796_356_800.0, stored={}, calls=0, fail=True, result=[], source="xgb", closed=False)
+    state = SimpleNamespace(now=1_796_356_800.0, stored={}, calls=0, fail=True, result=[], source="tencent", closed=False)
 
     async def get_json(key):
         return deepcopy(state.stored.get(key))
@@ -54,7 +54,7 @@ def market(monkeypatch):
         return deepcopy(state.result)
 
     source = SimpleNamespace(**{name: fetch for name in (
-        "fetch_pool", "fetch_universe", "fetch_surge", "fetch_fundflow",
+        "fetch_pool", "fetch_universe", "fetch_surge", "fetch_plate_fundflow",
         "fetch_trending", "fetch_members", "fetch_plate_index",
     )})
     monkeypatch.setattr(MarketDataSourceFactory, "resolve", lambda dataset: (state.source, source))
@@ -75,8 +75,8 @@ def market(monkeypatch):
 async def test_refresh_failure_retains_snapshot_and_recovers_after_retry(market, dataset, source, method, args, binding, suffix):
     market.source = source
     key = market_cache.source_key(binding, source, suffix)
-    old_items = {"600000": []} if dataset == "fundflow" else [{"name": "old"}]
-    new_items = {"600000": [{"date": DAY}]} if dataset == "fundflow" else [{"name": "new"}]
+    old_items = [{"name": "old"}]
+    new_items = [{"name": "new"}]
     if dataset == "trending":
         old_items[0]["plateId"] = "123"
         new_items[0]["plateId"] = "456"
@@ -117,7 +117,7 @@ async def test_cold_failure_is_unavailable_without_poisoning_or_crossing_cache(m
     before = deepcopy(market.stored)
 
     failed = await getattr(Service, method)(*args)
-    assert failed["items"] == ({} if dataset == "fundflow" else [])
+    assert failed["items"] == []
     status = failed["dataStatus"][0]
     assert status["state"] == "unavailable"
     assert status["lastSuccessAt"] is None
@@ -125,7 +125,7 @@ async def test_cold_failure_is_unavailable_without_poisoning_or_crossing_cache(m
     assert market.stored == before
 
     market.fail = False
-    market.result = {} if dataset == "fundflow" else []
+    market.result = []
     empty = await getattr(Service, method)(*args)
     assert empty["items"] == market.result
     assert empty["dataStatus"][0]["state"] == "fresh"
@@ -151,7 +151,7 @@ async def test_redis_failure_is_not_disguised_as_upstream_degradation(market, mo
 
 
 async def test_failing_request_does_not_overwrite_concurrent_success(market):
-    key = market_cache.source_key("surge", "xgb", market_cache.surge_key_for_day(DAY))
+    key = market_cache.source_key("surge", "tencent", market_cache.surge_key_for_day(DAY))
     market.stored[key] = {"date": DAY, "fetchedAtTs": market.now - 3600, "items": [{"name": "old"}]}
 
     async def fail_after_another_request_recovers():
@@ -160,7 +160,7 @@ async def test_failing_request_does_not_overwrite_concurrent_success(market):
         raise MarketUpstreamUnavailable("old request failed")
 
     result = await Service._trade_day_response(
-        dataset="surge", source_name="xgb", cache_key=key, trade_day=DAY,
+        dataset="surge", source_name="tencent", cache_key=key, trade_day=DAY,
         fetch=fail_after_another_request_recovers,
     )
     assert result["items"] == [{"name": "new"}]
@@ -169,7 +169,7 @@ async def test_failing_request_does_not_overwrite_concurrent_success(market):
 
 
 async def test_legacy_failure_empty_is_retried_after_close(market):
-    key = market_cache.source_key("surge", "xgb", market_cache.surge_key_for_day(DAY))
+    key = market_cache.source_key("surge", "tencent", market_cache.surge_key_for_day(DAY))
     market.closed = True
     market.stored[key] = {"date": DAY, "fetchedAtTs": market.now - 60, "items": []}
     result = await Service.get_surge()
@@ -179,7 +179,7 @@ async def test_legacy_failure_empty_is_retried_after_close(market):
 
 
 async def test_confirmed_successful_empty_retains_its_timestamp_on_failure(market):
-    key = market_cache.source_key("surge", "xgb", market_cache.surge_key_for_day(DAY))
+    key = market_cache.source_key("surge", "tencent", market_cache.surge_key_for_day(DAY))
     market.stored[key] = {"date": DAY, "fetchedAtTs": market.now - 3600, "fetchSucceeded": True, "items": []}
     result = await Service.get_surge()
     assert result["items"] == []
@@ -207,7 +207,7 @@ async def test_unavailable_surge_does_not_discard_successful_market_context(mark
 def test_degradation_metadata_survives_route_serialization(client, auth_headers, monkeypatch):
     async def trending():
         return {"items": [], "dataStatus": [{
-            "key": "test", "dataset": "trending", "source": "xgb", "state": "unavailable",
+            "key": "test", "dataset": "trending", "source": "tencent", "state": "unavailable",
             "tradeDate": DAY, "lastSuccessAt": None, "reason": "上游数据刷新失败",
         }]}
 

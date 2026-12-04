@@ -164,9 +164,6 @@ async def test_default_plate_fundflow_aggregates_member_rows_with_previous_front
 def test_plate_fundflow_follows_universe_source_and_cannot_be_bound_alone(monkeypatch):
     monkeypatch.setattr(MarketDataSourceFactory, "_explicit_bindings", {})
     monkeypatch.setattr(settings, "DEFAULT_MARKET_DATA_SOURCE", "tencent")
-    assert MarketDataSourceFactory.current_bindings()["plate_fundflow"] == "xgb"
-
-    MarketDataSourceFactory.reconfigure({key: "tencent" for key in ("universe", "members", "plate_index")})
     assert MarketDataSourceFactory.resolve("plate_fundflow")[0] == "tencent"
     with pytest.raises(MarketDataSourceConfigurationError, match="跟随 universe"):
         MarketDataSourceFactory.reconfigure({"plate_fundflow": "tencent"})

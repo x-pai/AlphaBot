@@ -5,13 +5,13 @@ from app.services.market_data_sources.eastmoney import EastmoneyMarketDataSource
 from app.services.market_data_sources.factory import MarketDataSourceFactory
 from app.services.market_data_sources.ths import ThsMarketDataSource
 from app.services.market_data_sources.tdxaidata import TdxAiDataMarketDataSource
-from app.services.market_data_sources.xgb import XgbMarketDataSource
+from app.services.market_data_sources.tencent import TencentMarketDataSource
 
 __all__ = [
     "MarketDataSourceBase",
     "MarketDataSourceFactory",
-    "XgbMarketDataSource",
     "EastmoneyMarketDataSource",
     "ThsMarketDataSource",
     "TdxAiDataMarketDataSource",
+    "TencentMarketDataSource",
 ]

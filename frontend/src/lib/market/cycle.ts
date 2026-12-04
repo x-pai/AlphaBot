@@ -17,7 +17,7 @@ import type {
 /**
  * 情绪周期衍生数据：龙头接力 + 异动反包。
  *
- * 数据全部来自 xgb 涨停/炸板池的按日历史（loadTopicPools，date 参数支持
+ * 数据全部来自涨停/炸板池的按日历史（loadTopicPools，date 参数支持
  * 任意交易日回看）+ 上游当日异动池（surge_stock）+ 近6日涨停异动池（本地派生）+
  * 异动池自带
  * analysis 文案。零新增请求。回看窗口由交易日历决定；池为空的日期
@@ -123,7 +123,7 @@ function scoreFirstBoard(
     reasons.push(label);
   };
   // 同题材：与断板龙头概念全列表求交集（归一化），替代主概念字符串精确匹配——
-  // xgb related_plates 顺序易变，精确匹配会让主导项无声丢失
+  // 上游概念顺序易变，精确匹配会让主导项无声丢失
   const concepts = stockConcepts(stock).map((name) => normalizePlateName(name));
   const sameTheme = concepts.some((name) => leaderConcepts.has(name));
   if (sameTheme) {

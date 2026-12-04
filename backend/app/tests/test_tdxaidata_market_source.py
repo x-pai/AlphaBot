@@ -23,9 +23,9 @@ def tdx(monkeypatch):
 
 def test_full_switch_and_no_mixed_bindings(tdx):
     assert set(MarketDataSourceFactory.current_bindings().values()) == {'tdxaidata'}
-    assert len(MarketDataSourceFactory.current_bindings()) == 13  # 含跟随 universe 的 plate_fundflow
+    assert len(MarketDataSourceFactory.current_bindings()) == 12  # 含跟随 universe 的 plate_fundflow
     with pytest.raises(MarketDataSourceConfigurationError, match='mixed'):
-        MarketDataSourceFactory.reconfigure({'quotes':'xgb'})
+        MarketDataSourceFactory.reconfigure({'quotes':'tencent'})
     assert MarketDataSourceFactory._explicit_bindings == {}
 
 
@@ -33,7 +33,7 @@ def test_unknown_source_and_cache_isolation(monkeypatch):
     monkeypatch.setattr(settings,'DEFAULT_MARKET_DATA_SOURCE','missing')
     with pytest.raises(MarketDataSourceConfigurationError):
         MarketDataSourceFactory.resolve('quotes')
-    assert source_key('quotes','tdxaidata','market:quotes') != source_key('quotes','xgb','market:quotes')
+    assert source_key('quotes','tdxaidata','market:quotes') != source_key('quotes','tencent','market:quotes')
 
 
 def test_symbol_and_times_do_not_guess_unknown_values():
@@ -92,7 +92,7 @@ async def test_board_ids_and_batch_quotes():
     async def boards():return {'881002.SH':'煤炭开采'}
     source._boards=boards
     assert await source._board_symbol('881002')=='881002.SH'
-    with pytest.raises(ValueError): await source.fetch_members('xgb-123')
+    with pytest.raises(ValueError): await source.fetch_members('bad-123')
     await source.aclose()
 
 

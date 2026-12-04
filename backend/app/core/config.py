@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     # 数据源配置
     # 可选值: "alphavantage", "tushare", "akshare", "hk_stock", "tdx"
     DEFAULT_DATA_SOURCE: str = os.getenv("DEFAULT_DATA_SOURCE", "alphavantage")
-    # 市场域数据源：默认源 + 按数据集绑定（JSON，如 {"pools":"eastmoney","quotes":"xgb"}）
+    # 市场域数据源：默认源（tencent，或 tdxaidata 全量切换）+ 按数据集绑定（JSON，如 {"surge":"tencent"}）
     DEFAULT_MARKET_DATA_SOURCE: str = os.getenv("DEFAULT_MARKET_DATA_SOURCE", "tencent")
     MARKET_DATA_BINDINGS: str = os.getenv("MARKET_DATA_BINDINGS", "")
     # 官方 SDK 独立于旧 HTTP TDX 股票源；Key 由私密配置注入子进程临时 INI。
@@ -36,10 +36,6 @@ class Settings(BaseSettings):
     TDXAIDATA_TIMEOUT: float = float(os.getenv("TDXAIDATA_TIMEOUT", "30"))
     TDXAIDATA_MAX_PENDING: int = int(os.getenv("TDXAIDATA_MAX_PENDING", "8"))
     TDXAIDATA_MAX_SYMBOLS: int = int(os.getenv("TDXAIDATA_MAX_SYMBOLS", "100"))
-    XGB_FLASH_API_BASE: str = os.getenv("XGB_FLASH_API_BASE", "")
-    XGB_DDC_MARKET_API_BASE: str = os.getenv("XGB_DDC_MARKET_API_BASE", "")
-    XGB_TREND_API_BASE: str = os.getenv("XGB_TREND_API_BASE", "")
-    XGB_REFERER: str = os.getenv("XGB_REFERER", "")
     
     # Alpha Vantage API配置
     ALPHAVANTAGE_API_BASE_URL: str = os.getenv("ALPHAVANTAGE_API_BASE_URL", "https://www.alphavantage.co/query")

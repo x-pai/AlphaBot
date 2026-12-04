@@ -9,7 +9,6 @@ from app.models.user import User
 from app.schemas.market import (
     ApiEnvelope,
     EncryptedStrategyData,
-    FundflowData,
     IntradayEmotionData,
     LatestMarketContextData,
     PayoffData,
@@ -136,11 +135,6 @@ async def get_latest_context():
 @router.get("/quotes", response_model=ApiEnvelope[QuotesData])
 async def get_quotes(symbols: str = Query(..., description="逗号分隔的 6 位代码")):
     return api_response(data=await MarketDomainService.get_quotes(symbols))
-
-
-@router.get("/fundflow", response_model=ApiEnvelope[FundflowData])
-async def get_fundflow(codes: str = Query(..., description="逗号分隔的 6 位代码"), days: int = Query(10, ge=1, le=10)):
-    return api_response(data=await MarketDomainService.get_fundflow(codes, days))
 
 
 @router.get("/trending", response_model=ApiEnvelope[TrendingData])

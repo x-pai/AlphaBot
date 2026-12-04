@@ -46,7 +46,7 @@ export const getMarketDataFailureVersion = () => failureVersion;
 
 const labels: Record<string, string> = {
   pool_zt: '涨停池', pool_zb: '炸板池', pool_dt: '跌停池',
-  universe: '板块行情', surge: '异动名单', fundflow: '资金流',
+  universe: '板块行情', surge: '异动名单',
   trending: '趋势推荐', members: '板块成分', plate_index: '板块日线', plate_fundflow: '板块资金流',
   context: '市场数据', pools: '股票池',
 };

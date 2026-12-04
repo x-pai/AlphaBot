@@ -216,9 +216,9 @@ def _records(raw):
 
 class TdxAiDataMarketDataSource(MarketDataSourceBase):
     SUPPORTED_DATASETS = frozenset({
-        'quotes', 'pools', 'universe', 'members', 'plate_index', 'fundflow',
+        'quotes', 'pools', 'universe', 'members', 'plate_index',
         'turnover', 'payoff_strong', 'payoff_hot', 'payoff_drawdown', 'surge', 'trending',
-        'plate_fundflow',  # 基类默认：成分股 + 个股资金流聚合
+        'plate_fundflow',  # 基类默认：成分股 + 个股资金流（fetch_fundflow，仅内部使用）聚合
     })
     BATCH_SIZE = 100
 

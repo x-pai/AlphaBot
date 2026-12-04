@@ -545,27 +545,6 @@ class MarketDomainService:
         return {"items": items}
 
     @classmethod
-    async def get_fundflow(cls, codes: str, days: int) -> dict[str, Any]:
-        code_list = cls._clean_csv(codes)
-        if not code_list:
-            return {"items": {}}
-        safe_days = max(1, min(int(days), 10))
-        source_name, source = MarketDataSourceFactory.resolve("fundflow")
-        trade_day = await cls._cache_trade_day()
-        cache_key = market_cache.source_key(
-            "fundflow", source_name, market_cache.fundflow_key(code_list, safe_days, trade_day)
-        )
-        return await cls._cached_dataset(
-            dataset="fundflow", source_name=source_name, empty={},
-            cache_key=cache_key,
-            trade_day=trade_day,
-            label="fundflow",
-            refresh_seconds=cls.FUNDFLOW_INTRADAY_TTL_SECONDS,
-            fetch=lambda: source.fetch_fundflow(code_list, safe_days),
-            freshness_key=f"{source_name}:fundflow:{safe_days}",
-        )
-
-    @classmethod
     async def get_trending(cls) -> dict[str, Any]:
         source_name, source = MarketDataSourceFactory.resolve("trending")
         trade_day = await cls._cache_trade_day()

@@ -134,11 +134,6 @@ def quotes_key(symbols: list[str], trade_date: str) -> str:
     return f"market:quotes:{sha1_of(normalized)}:{trade_date}"
 
 
-def fundflow_key(codes: list[str], days: int, trade_date: str) -> str:
-    normalized = ",".join(sorted(dict.fromkeys(codes)))
-    return f"market:fundflow:{sha1_of(normalized)}:{days}:{trade_date}"
-
-
 def members_key(plate_id: str, trade_date: str) -> str:
     return f"market:members:{plate_id}:{trade_date}"
 

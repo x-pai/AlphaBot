@@ -198,7 +198,7 @@ export function buildSectorTrendData(
     const plate = group.representative;
     const size = Math.max(getPlateMemberCount(plate), 1);
     const breadth = plate.upCount / size;
-    // 户均主力净流入：替代原"资金/成交额"集中度（xgb 无板块成交额）
+    // 户均主力净流入：替代原"资金/成交额"集中度
     const flowIntensity = plate.netFlow / size;
     return {
       group,

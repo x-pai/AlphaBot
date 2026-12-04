@@ -30,7 +30,7 @@ BOARD_SIZE_TTL_SECONDS = 60 * 60
 STOCK_PLATES_TTL_SECONDS = 6 * 60 * 60
 STOCK_PLATES_CONCURRENCY = 5
 
-# 趋势板块（规则计算，替代 XGB 编辑推荐）：20 日、5 日均上涨且 5 日主力净流入为正，按 20 日涨幅取前 N
+# 趋势板块（规则计算，非编辑推荐）：20 日、5 日均上涨且 5 日主力净流入为正，按 20 日涨幅取前 N
 TRENDING_LIMIT = 10
 TRENDING_MIN_MEMBERS = 10  # 过小的板块 20 日涨幅易被个股左右
 
@@ -236,7 +236,7 @@ class TencentMarketDataSource(MarketDataSourceBase):
         )
         return merge_plate_fundflow(history, today, days)
 
-    # ── 异动池：涨幅榜 + 所属板块按当日异动密度排序（替代 XGB surge_stock）──
+    # ── 异动池：涨幅榜 + 所属板块按当日异动密度排序 ──
 
     async def _surge_gainers(self) -> list[dict]:
         """全市场涨幅降序翻页，直到涨幅低于 SURGE_MIN_CHANGE。"""

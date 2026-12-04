@@ -77,14 +77,9 @@ async def test_tencent_surge_is_empty_when_no_stock_reaches_threshold(monkeypatc
 def test_surge_follows_universe_source_unless_explicitly_bound(monkeypatch):
     monkeypatch.setattr(settings, "DEFAULT_MARKET_DATA_SOURCE", "tencent")
     monkeypatch.setattr(MarketDataSourceFactory, "_explicit_bindings", {})
-    assert MarketDataSourceFactory.current_bindings()["surge"] == "xgb"  # universe 仍是 xgb
-
-    group = {key: "tencent" for key in ("universe", "members", "plate_index")}
-    MarketDataSourceFactory.reconfigure(group)
     assert MarketDataSourceFactory.current_bindings()["surge"] == "tencent"
-
-    MarketDataSourceFactory.reconfigure({**group, "surge": "xgb"})  # 显式绑定仍可覆盖
-    assert MarketDataSourceFactory.current_bindings()["surge"] == "xgb"
+    MarketDataSourceFactory.reconfigure({"surge": "tdxaidata"})  # 显式绑定仍可覆盖
+    assert MarketDataSourceFactory.current_bindings()["surge"] == "tdxaidata"
 
 
 async def test_tencent_trending_is_rule_based_and_labeled(monkeypatch):
@@ -123,8 +118,6 @@ async def test_tencent_trending_is_rule_based_and_labeled(monkeypatch):
 def test_trending_follows_universe_source_unless_explicitly_bound(monkeypatch):
     monkeypatch.setattr(settings, "DEFAULT_MARKET_DATA_SOURCE", "tencent")
     monkeypatch.setattr(MarketDataSourceFactory, "_explicit_bindings", {})
-    group = {key: "tencent" for key in ("universe", "members", "plate_index")}
-    MarketDataSourceFactory.reconfigure(group)
     assert MarketDataSourceFactory.current_bindings()["trending"] == "tencent"
-    MarketDataSourceFactory.reconfigure({**group, "trending": "xgb"})  # 仍可绑回 XGB 编辑推荐
-    assert MarketDataSourceFactory.current_bindings()["trending"] == "xgb"
+    MarketDataSourceFactory.reconfigure({"trending": "tdxaidata"})  # 显式绑定仍可覆盖
+    assert MarketDataSourceFactory.current_bindings()["trending"] == "tdxaidata"
