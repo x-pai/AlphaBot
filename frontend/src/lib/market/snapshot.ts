@@ -22,6 +22,7 @@ import { formatShortDate, isAfterMarketClose, normalizeCode, yyyymmdd } from './
 import { buildMainlineLanes } from './mainline';
 import { ensurePrivateStrategy, getStrategy, isPrivateLoaded } from './strategy';
 import { buildSectorTrendData } from './sectorTrend';
+import { relevantSurgePlates } from './plateFilter';
 import { indexedDBCache } from '../indexedDBCache';
 import {
   DEFAULT_MARKET_SNAPSHOT,
@@ -313,7 +314,7 @@ async function loadLatestMarketContext(): Promise<LatestMarketContext> {
     latestZt,
     latestZb,
     latestDt,
-    surge: payload.surge ?? [],
+    surge: (payload.surge ?? []).map((stock) => ({ ...stock, plates: relevantSurgePlates(stock.plates ?? []) })),
     conceptIndex,
     baseUniverse: (payload.baseUniverse ?? []).filter(isCompletePlate),
     trendUniverse: (payload.trendUniverse ?? payload.baseUniverse ?? []).filter(isCompletePlate),

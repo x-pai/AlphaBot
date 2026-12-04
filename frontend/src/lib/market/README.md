@@ -98,7 +98,7 @@
 | `loadPlateMembers` | `/market/plate-members?plateId=` | 板块成分股明细 | `2m` | 是 |
 | `loadPlateDayKline` | `/market/plate-index?plateId=&count=` | 板块指数日 K | `5m` | 是 |
 | `loadPlateFlowHistory` | `/market/plate-fundflow?plateId=&days=` | 板块资金流历史（后端按板块来源取数） | 盘中 `3m`，收盘后 `48h` | 是 |
-| `loadSurgeLimitUp` | `/market/surge` | 异动涨停与题材标签 | `45s` | 是 |
+| `loadSurgeLimitUp` | `/market/surge` | 异动涨停与题材标签（读出后经 `relevantSurgePlates` 去掉排除名单板块，取前 3） | `45s` | 是 |
 | `loadConceptIndexPool` | `/market/context/latest` | 从最新上下文提取涨停池题材标签索引 | `45s` | 是 |
 | `loadTrendingPlates` | `/market/trending` | 趋势板块催化推荐 | `15m` | 是 |
 | `loadQuoteList` | `/market/quotes?symbols=` | 观察池实时报价 | `20s` | 否 |

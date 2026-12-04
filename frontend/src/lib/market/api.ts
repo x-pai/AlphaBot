@@ -1,6 +1,6 @@
 import { buildMarketCacheKey, cached, getMarketSourceInfo, TTL } from './client';
 import { formatAmount, formatAmountChange, formatChange, isAfterMarketClose, normalizeCode, yyyymmdd } from './format';
-import { filterTrendPlateUniverse } from './plateFilter';
+import { filterTrendPlateUniverse, relevantSurgePlates } from './plateFilter';
 import {
   fetchPayoffList,
   fetchLatestMarketContext,
@@ -471,12 +471,14 @@ export async function loadPlateFlowHistory(code: string, limit = 10): Promise<Pl
 export async function loadSurgeLimitUp(): Promise<SurgeLimitStock[]> {
   try {
     const { anchor, closed } = await latestTradeDayAnchor();
-    return await cached<SurgeLimitStock[]>(
+    const items = await cached<SurgeLimitStock[]>(
       buildMarketCacheKey('loadSurgeLimitUp', { anchor, source: 'backend' }),
       closed ? TTL.days(7) : TTL.seconds(45),
       false,
       async () => await fetchSurgeDomain(),
     );
+    // 读出后再过滤：排除名单调整无需等缓存过期
+    return items.map((stock) => ({ ...stock, plates: relevantSurgePlates(stock.plates ?? []) }));
   } catch {
     return [];
   }

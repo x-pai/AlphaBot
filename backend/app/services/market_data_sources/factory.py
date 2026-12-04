@@ -50,6 +50,8 @@ class MarketDataSourceFactory:
     _board_datasets = frozenset({"universe", "members", "plate_index"})
     # 派生数据集：板块代码来自 universe，必须与其同源，不可单独绑定。
     _derived_bindings: Dict[str, str] = {"plate_fundflow": "universe"}
+    # 默认跟随 universe 的数据集（板块名需与板块目录同一体系），但允许显式绑定覆盖。
+    _universe_followers = frozenset({"surge"})
 
     @classmethod
     def _validate_source_name(cls, source_name: str, setting_name: str) -> None:
@@ -89,6 +91,11 @@ class MarketDataSourceFactory:
                     f"market dataset {dataset!r} is not supported by explicitly bound source {source_name!r}"
                 )
             return source_name
+
+        if dataset in cls._universe_followers:
+            universe_source = cls._resolve_name("universe")
+            if dataset in cls._source_classes[universe_source].SUPPORTED_DATASETS:
+                return universe_source
 
         if default_name == "tencent":
             return cls._tencent_default_bindings.get(dataset, cls._legacy_bindings[dataset])

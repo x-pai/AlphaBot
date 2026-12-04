@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
+from collections import Counter
 
 import httpx
 
@@ -17,6 +19,17 @@ PROXY = "https://proxy.finance.qq.com"
 HEADERS = {"Referer": "https://stockapp.finance.qq.com/mstats/"}
 PAGE_SIZE = 100
 
+# 异动池：全市场涨幅 ≥ 该值的股票（与反包策略 nearSealPct 一致，涵盖全部涨停）
+SURGE_MIN_CHANGE = 7.0
+# 板块相关性：只保留至少有这么多只异动股的板块，按密度（异动股数 / 成分股数）排序
+SURGE_MIN_BOARD_HITS = 2
+# 后端不持有前端的板块排除名单：多给一些按相关性排好的板块，前端过滤后取前 3
+SURGE_MAX_PLATES = 12
+# 板块成分数与个股所属板块日内基本不变，进程内缓存，避免每次异动刷新都重拉
+BOARD_SIZE_TTL_SECONDS = 60 * 60
+STOCK_PLATES_TTL_SECONDS = 6 * 60 * 60
+STOCK_PLATES_CONCURRENCY = 5
+
 
 def _scaled(value, divisor: int) -> float | None:
     number = finite_number(value)
@@ -24,7 +37,12 @@ def _scaled(value, divisor: int) -> float | None:
 
 
 class TencentMarketDataSource(MarketDataSourceBase):
-    SUPPORTED_DATASETS = frozenset({"quotes", "universe", "members", "plate_index", "plate_fundflow"})
+    SUPPORTED_DATASETS = frozenset({"quotes", "universe", "members", "plate_index", "plate_fundflow", "surge"})
+
+    def __init__(self) -> None:
+        self._board_sizes: tuple[float, dict[str, int]] = (0.0, {})
+        self._stock_plates: dict[str, tuple[float, list[tuple[str, str]]]] = {}
+        self._plate_requests = asyncio.Semaphore(STOCK_PLATES_CONCURRENCY)
 
     @staticmethod
     async def _json(path: str, params: dict) -> dict:
@@ -207,3 +225,86 @@ class TencentMarketDataSource(MarketDataSourceBase):
             self.fetch_plate_fundflow_today(plate_id),
         )
         return merge_plate_fundflow(history, today, days)
+
+    # ── 异动池：涨幅榜 + 所属板块按当日异动密度排序（替代 XGB surge_stock）──
+
+    async def _surge_gainers(self) -> list[dict]:
+        """全市场涨幅降序翻页，直到涨幅低于 SURGE_MIN_CHANGE。"""
+        result, offset = [], 0
+        while True:
+            payload = await self._json("/cgi/cgi-bin/rank/hs/getBoardRankList", {
+                "_appver": "11.17.0", "board_code": "aStock", "sort_type": "priceRatio",
+                "direct": "down", "offset": offset, "count": PAGE_SIZE,
+            })
+            rows, total = payload.get("rank_list"), payload.get("total")
+            if not isinstance(rows, list) or not isinstance(total, int):
+                raise MarketUpstreamUnavailable("腾讯涨幅榜响应异常")
+            for row in rows:
+                change = finite_number(row.get("zdf")) if isinstance(row, dict) else None
+                if change is None:
+                    continue
+                if change < SURGE_MIN_CHANGE:
+                    return result
+                if re.fullmatch(r"(?:sh|sz|bj)\d{6}", str(row.get("code") or "")):
+                    result.append(row)
+            offset += len(rows)
+            if not rows or offset >= total:
+                return result
+
+    async def _board_size_index(self) -> dict[str, int]:
+        fetched_at, sizes = self._board_sizes
+        if sizes and time.time() - fetched_at < BOARD_SIZE_TTL_SECONDS:
+            return sizes
+        sizes = {
+            board["code"]: board["memberCount"]
+            for board in await self.fetch_universe() if board.get("memberCount")
+        }
+        self._board_sizes = (time.time(), sizes)
+        return sizes
+
+    async def _plates_of(self, symbol: str) -> list[tuple[str, str]]:
+        """个股所属行业 + 概念板块（板块代码已转为板块目录的 pt 前缀格式）。"""
+        cached = self._stock_plates.get(symbol)
+        if cached and time.time() - cached[0] < STOCK_PLATES_TTL_SECONDS:
+            return cached[1]
+        async with self._plate_requests:
+            payload = await self._json("/ifzqgtimg/appstock/app/stockinfo/plateNew", {"code": symbol})
+        plates = [
+            (f"pt{item['id']}", str(item.get("name") or "").strip())
+            for group in ("plate", "concept")
+            for item in payload.get(group) or []
+            if isinstance(item, dict) and item.get("id") and str(item.get("name") or "").strip()
+        ]
+        self._stock_plates[symbol] = (time.time(), plates)
+        return plates
+
+    async def fetch_surge(self) -> list[dict]:
+        gainers = await self._surge_gainers()
+        if not gainers:
+            return []
+        symbols = [row["code"] for row in gainers]
+        sizes, memberships = await asyncio.gather(
+            self._board_size_index(),
+            asyncio.gather(*(self._plates_of(symbol) for symbol in symbols)),
+        )
+        plates_by_symbol = {
+            symbol: list(dict.fromkeys(plate for plate in plates if plate[0] in sizes))
+            for symbol, plates in zip(symbols, memberships)
+        }
+        hits = Counter(code for plates in plates_by_symbol.values() for code, _ in plates)
+        density = {
+            code: count / sizes[code] for code, count in hits.items() if count >= SURGE_MIN_BOARD_HITS
+        }
+        result = []
+        for row in gainers:
+            ranked = sorted(
+                (plate for plate in plates_by_symbol[row["code"]] if plate[0] in density),
+                key=lambda plate: (-density[plate[0]], -hits[plate[0]], plate[1]),
+            )
+            result.append({
+                "code": row["code"][2:],
+                "name": str(row.get("name") or ""),
+                "plates": [name for _, name in ranked[:SURGE_MAX_PLATES]],
+                "analysis": None,
+            })
+        return result

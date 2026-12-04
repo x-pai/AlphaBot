@@ -278,6 +278,14 @@ export const PUBLIC_STRATEGY: StrategyOverrides = {
       '业绩爆雷',
       '资产重组',
       '高管增持',
+      // 腾讯板块体系中覆盖面过广、无法说明异动原因的板块
+      '政府控股',
+      '国企改革',
+      'TMT',
+      '专精特新',
+      '科创企业同股同权',
+      '创投',
+      '高送转',
     ],
     excludePatterns: [
       '^昨日',
