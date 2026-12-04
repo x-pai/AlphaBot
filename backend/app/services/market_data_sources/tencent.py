@@ -9,6 +9,7 @@ import httpx
 
 from app.services.market_data_sources.base import (
     MarketDataSourceBase, MarketUpstreamUnavailable, equity_symbol, finite_number, http_client,
+    merge_plate_fundflow,
 )
 
 
@@ -23,7 +24,7 @@ def _scaled(value, divisor: int) -> float | None:
 
 
 class TencentMarketDataSource(MarketDataSourceBase):
-    SUPPORTED_DATASETS = frozenset({"quotes", "universe", "members", "plate_index"})
+    SUPPORTED_DATASETS = frozenset({"quotes", "universe", "members", "plate_index", "plate_fundflow"})
 
     @staticmethod
     async def _json(path: str, params: dict) -> dict:
@@ -131,3 +132,78 @@ class TencentMarketDataSource(MarketDataSourceBase):
         if not result:
             raise MarketUpstreamUnavailable("腾讯未返回板块日线")
         return sorted(result, key=lambda row: row["date"])[-count:]
+
+    # ── 板块资金流：历史（截至前一交易日，日内不变）与当日（实时）分开取，供服务层分别缓存 ──
+    # 腾讯主力 = 超大单 + 大单（单笔 ≥20 万元或 ≥6 万股），散户 = 中单 + 小单；板块不提供分档。
+    # 净占比统一为 主力净额 / 成交额（与东财、同花顺的主力净占比同口径）。
+    supports_split_plate_fundflow = True
+
+    @staticmethod
+    def _plate_flow_point(day: str, net: float, amount_yuan: float) -> dict:
+        return {
+            "date": day.replace("-", ""),
+            "mainNetInflow": net / 1e8,
+            "mainNetInflowRatio": net / amount_yuan * 100,
+            **{f"{tier}NetInflow{suffix}": None
+               for tier in ("superLarge", "large", "mid", "small") for suffix in ("", "Ratio")},
+        }
+
+    async def fetch_plate_fundflow_history(self, plate_id: str, days: int) -> list[dict]:
+        """逐日主力净额（historyFundFlow）÷ 板块日线成交额；只输出日线有成交额的交易日。"""
+        self._validate_plate_id(plate_id)
+        flow, kline = await asyncio.gather(
+            self._json("/cgi/cgi-bin/fundflow/hsfundtab", {"code": plate_id, "type": "historyFundFlow"}),
+            self._json("/ifzqgtimg/appstock/app/newfqkline/get", {"param": f"{plate_id},day,,,{days + 1},"}),
+        )
+        net_by_date: dict[str, float] = {}
+        rows = (flow.get("historyFundFlow") or {}).get("oneDayKlineList")
+        for row in rows if isinstance(rows, list) else []:
+            net = finite_number(row.get("mainNetIn")) if isinstance(row, dict) else None
+            day = str(row.get("date") or "") if isinstance(row, dict) else ""
+            if net is not None and re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+                net_by_date[day] = net
+
+        board = kline.get(plate_id)
+        bars = board.get("day") if isinstance(board, dict) else None
+        amount_by_date: dict[str, float] = {}
+        for bar in bars if isinstance(bars, list) else []:
+            if not isinstance(bar, list) or len(bar) < 9:
+                continue
+            amount = finite_number(bar[8])  # 成交额，万元
+            if amount and amount > 0 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(bar[0])):
+                amount_by_date[str(bar[0])] = amount * 1e4
+
+        days_with_data = sorted(net_by_date.keys() & amount_by_date.keys())[-days:]
+        if not days_with_data:
+            raise MarketUpstreamUnavailable("腾讯未返回板块资金流历史")
+        return [self._plate_flow_point(day, net_by_date[day], amount_by_date[day]) for day in days_with_data]
+
+    async def fetch_plate_fundflow_today(self, plate_id: str) -> dict | None:
+        """当日主力净额 ÷（主力流入 + 散户流入 = 当日成交额）；未开盘或无成交时返回 None。
+
+        todayFundFlow 不带日期，日期取 fiveDayFundFlow 的最后一日。实测该窗口只有在同一请求
+        同时带 historyFundFlow 与 todayFundFlow 时才包含当日，否则止于前一交易日；因此三类一起请求，
+        并要求窗口最后一日的净额与 todayFundFlow 完全一致才采用该日期，对不上返回 None，绝不猜日期。
+        """
+        self._validate_plate_id(plate_id)
+        flow = await self._json("/cgi/cgi-bin/fundflow/hsfundtab", {
+            "code": plate_id, "type": "historyFundFlow,fiveDayFundFlow,todayFundFlow",
+        })
+        today = flow.get("todayFundFlow") or {}
+        recent = (flow.get("fiveDayFundFlow") or {}).get("DayMainNetInList")
+        last = recent[-1] if isinstance(recent, list) and recent and isinstance(recent[-1], dict) else {}
+        day = str(last.get("date") or "")
+        net, main_in, retail_in = (finite_number(today.get(key)) for key in ("mainNetIn", "mainIn", "retailIn"))
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or net is None or main_in is None or retail_in is None:
+            return None
+        if finite_number(last.get("mainNetIn")) != net:
+            return None
+        amount = main_in + retail_in
+        return self._plate_flow_point(day, net, amount) if amount > 0 else None
+
+    async def fetch_plate_fundflow(self, plate_id: str, days: int) -> list[dict]:
+        history, today = await asyncio.gather(
+            self.fetch_plate_fundflow_history(plate_id, days),
+            self.fetch_plate_fundflow_today(plate_id),
+        )
+        return merge_plate_fundflow(history, today, days)

@@ -48,6 +48,8 @@ class MarketDataSourceFactory:
     _explicit_bindings: Dict[str, str] = {}
     _tencent_default_bindings = {"quotes": "tencent", "pools": "eastmoney", "payoff_strong": "eastmoney"}
     _board_datasets = frozenset({"universe", "members", "plate_index"})
+    # 派生数据集：板块代码来自 universe，必须与其同源，不可单独绑定。
+    _derived_bindings: Dict[str, str] = {"plate_fundflow": "universe"}
 
     @classmethod
     def _validate_source_name(cls, source_name: str, setting_name: str) -> None:
@@ -59,6 +61,11 @@ class MarketDataSourceFactory:
 
     @classmethod
     def _resolve_name(cls, dataset: str) -> str:
+        if dataset in cls._derived_bindings:
+            source_name = cls._resolve_name(cls._derived_bindings[dataset])
+            if dataset not in cls._source_classes[source_name].SUPPORTED_DATASETS:
+                raise MarketDataSourceConfigurationError(f"{source_name} does not support {dataset}")
+            return source_name
         if dataset not in cls._legacy_bindings:
             raise MarketDataSourceConfigurationError(f"unknown market dataset: {dataset}")
 
@@ -112,6 +119,10 @@ class MarketDataSourceFactory:
 
         validated: Dict[str, str] = {}
         for dataset, source_name in bindings.items():
+            if dataset in cls._derived_bindings:
+                raise MarketDataSourceConfigurationError(
+                    f"{dataset} 跟随 {cls._derived_bindings[dataset]} 的来源，不可单独绑定"
+                )
             if dataset not in cls._legacy_bindings:
                 raise MarketDataSourceConfigurationError(f"unknown market dataset in bindings: {dataset!r}")
             if not isinstance(source_name, str):
@@ -136,7 +147,7 @@ class MarketDataSourceFactory:
     @classmethod
     def current_bindings(cls) -> Dict[str, str]:
         """返回所有数据集当前实际解析到的来源。"""
-        return {dataset: cls._resolve_name(dataset) for dataset in cls._legacy_bindings}
+        return {dataset: cls._resolve_name(dataset) for dataset in (*cls._legacy_bindings, *cls._derived_bindings)}
 
     @classmethod
     async def aclose(cls) -> None:

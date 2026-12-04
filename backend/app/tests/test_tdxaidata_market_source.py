@@ -23,7 +23,7 @@ def tdx(monkeypatch):
 
 def test_full_switch_and_no_mixed_bindings(tdx):
     assert set(MarketDataSourceFactory.current_bindings().values()) == {'tdxaidata'}
-    assert len(MarketDataSourceFactory.current_bindings()) == 12
+    assert len(MarketDataSourceFactory.current_bindings()) == 13  # 含跟随 universe 的 plate_fundflow
     with pytest.raises(MarketDataSourceConfigurationError, match='mixed'):
         MarketDataSourceFactory.reconfigure({'quotes':'xgb'})
     assert MarketDataSourceFactory._explicit_bindings == {}

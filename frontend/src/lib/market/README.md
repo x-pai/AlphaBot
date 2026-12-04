@@ -97,7 +97,7 @@
 | `loadTopicPools(days)` | `/market/pools/batch` | 多日涨停/炸板/跌停池批量拉取 | 历史窗 `7d`，最新日 `20s` | 是 |
 | `loadPlateMembers` | `/market/plate-members?plateId=` | 板块成分股明细 | `2m` | 是 |
 | `loadPlateDayKline` | `/market/plate-index?plateId=&count=` | 板块指数日 K | `5m` | 是 |
-| `loadPlateFlowHistory` | `/market/plate-members` + `/market/fundflow` | 板块资金流历史（前端聚合） | 盘中 `3m`，收盘后 `48h` | 是 |
+| `loadPlateFlowHistory` | `/market/plate-fundflow?plateId=&days=` | 板块资金流历史（后端按板块来源取数） | 盘中 `3m`，收盘后 `48h` | 是 |
 | `loadSurgeLimitUp` | `/market/surge` | 异动涨停与题材标签 | `45s` | 是 |
 | `loadConceptIndexPool` | `/market/context/latest` | 从最新上下文提取涨停池题材标签索引 | `45s` | 是 |
 | `loadTrendingPlates` | `/market/trending` | 趋势板块催化推荐 | `15m` | 是 |
@@ -131,9 +131,9 @@
 - **最新上下文**：`/market/context/latest` 只聚合最新交易日必需数据，不单独落 Redis，直接复用池子 / 宇宙 / 异动现有缓存键。
 - **批量池子**：前端改为“历史窗 1 笔 + 最新窗 1 笔”。历史窗走 `/market/pools/batch` 的 `zt/zb` 批量请求并缓存 `7d`；最新窗走 `zt/zb/dt` 批量请求并缓存 `20s`。
 - **strategy 文件源**：`backend/data/strategy/private.defaults.json` 为空或缺失时会自动生成默认私有策略；后端 `/market/strategy` 直接读写该文件，不再经过 Redis。
-- **动态 TTL**：`plate-members`、`plate-index`、`fundflow` 这三类含盘中变化字段的接口，后端改成盘中短 TTL、收盘后长 TTL；避免前端在主动刷新时仍被后端长缓存挡住。
+- **动态 TTL**：`plate-members`、`plate-index`、`fundflow`、`plate-fundflow` 这几类含盘中变化字段的接口，后端改成盘中短 TTL、收盘后长 TTL；避免前端在主动刷新时仍被后端长缓存挡住。
 - **主线三卡**：`mainline.ts` 多维打分选卡，组合了攻击性、梯队、空间地位、资金、持续性、封板质量与催化项。具体权重口径见对应代码注释。
-- **板块资金流历史**：当前仍由前端串联 `/market/plate-members` 和 `/market/fundflow` 后聚合而成；`day_count` 服务端上限 10，因此 `loadPlateFlowHistory(limit)` 会被截断到 10。
+- **板块资金流历史**：一次请求 `/market/plate-fundflow`，`plate_fundflow` 自动跟随 `universe` 的来源（板块代码同源，不可单独绑定），服务端上限 10 日。腾讯来源取官方板块主力净额（主力 = 超大单 + 大单），净占比 = 主力净额 / 成交额（与东财、同花顺主力净占比同口径），分档字段为 `null`，资金强度按定义平替：大单分量取主力净占比，防守分量取散户净占比 = −主力净占比（散户净额恒等于 −主力净额）；后端把历史按交易日缓存（每板块每天一次），盘中每 3 分钟只刷新当日（一次上游请求）；其他来源由后端按成分股个股资金流聚合，净占比 = 净额 / 该档流入流出之和，含分档。
 - **候选留痕**：趋势界面每日把候选板块名单写入 IDB（`market:trendCandidates:{day}`，30 天），趋势视图读前 5 个交易日的快照计算“近 5 日跌出候选”；这份留痕只在本地 App 打开时积累，没有本地快照的日期自然缺失。
 - **成分股/报价等其他领域接口**：现在也已统一接入后端 Redis；带参数的接口会先做参数归一化后生成 key，减少相同请求因顺序不同导致的缓存碎片。
 
@@ -169,7 +169,7 @@
 
 - 底部使用 `SectorFlowHeatmap` 展示当前候选板块的资金持续性，支持 5/10 日视图、本页置顶和点击联动详情。
 - `loadTradingDays(10)` 提供统一日期轴；候选历史按每批 3 个板块加载，完成后一次性更新，切换选中板块或榜单视角不再改变评分样本。
-- 每板块调用 `loadPlateFlowHistory(id, 10)`，沿用成分股、资金流和交易日缓存；选中板块另加载成分详情。
-- 颜色使用固定且对称的净占比档位（0、3%、8%），不做每日排名归一。净占比分母为主力买卖总额。
+- 每板块调用 `loadPlateFlowHistory(id, 10)`（每板块一次后端请求），沿用资金流和交易日缓存；选中板块另加载成分详情。
+- 颜色使用固定且对称的净占比档位（0、3%、8%），不做每日排名归一。净占比分母随来源而定：腾讯为板块成交额，其他来源为主力买卖总额（前者数值通常更小）。
 - 近 5 日统计要求统一日期窗口内数据齐全；缺失、占位点和非有限数值不计作零，最新值不会回退到过期日期。
 - 历史强度仍按完整当前候选池计算金额百分位；只有一个有效样本时使用中性百分位 50。排名仅代表当前候选池，不代表历史全市场排名。

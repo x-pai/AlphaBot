@@ -218,6 +218,7 @@ class TdxAiDataMarketDataSource(MarketDataSourceBase):
     SUPPORTED_DATASETS = frozenset({
         'quotes', 'pools', 'universe', 'members', 'plate_index', 'fundflow',
         'turnover', 'payoff_strong', 'payoff_hot', 'payoff_drawdown', 'surge', 'trending',
+        'plate_fundflow',  # 基类默认：成分股 + 个股资金流聚合
     })
     BATCH_SIZE = 100
 

@@ -25,6 +25,9 @@ function clamp1(value: number): number {
 /**
  * 资金强度 0~100，基线 50：金额项（同日百分位）+ 净占比（主项）+ 大单 − 防守。
  * 权重为起点值，待次日溢价回测校准。
+ * 来源无分档（腾讯板块资金流，分档为 null）时按定义平替：
+ * - 大单（超大单 + 大单）= 主力 → 取主力净占比；
+ * - 防守（中单 + 小单）= 散户，散户净额 = −主力净额（实测恒等）→ 取 −主力净占比。
  */
 export function flowStrengthScore(
   point: Pick<
@@ -36,9 +39,13 @@ export function flowStrengthScore(
   const { amount, ratio, bigOrder, defensive, ratioClamp, bigClamp, defClamp } = getStrategy().flowStrength;
   const amountComponent = clamp1((amountPct - 50) / 50);
   const ratioComponent = clamp1(point.mainNetInflowRatio / ratioClamp);
-  const bigOrderComponent = clamp1(
-    (point.superLargeNetInflowRatio + point.largeNetInflowRatio) / bigClamp
-  );
-  const defensivePenalty = clamp1((point.midNetInflowRatio + point.smallNetInflowRatio) / defClamp);
+  const bigOrderRatio = point.superLargeNetInflowRatio == null && point.largeNetInflowRatio == null
+    ? point.mainNetInflowRatio
+    : (point.superLargeNetInflowRatio ?? 0) + (point.largeNetInflowRatio ?? 0);
+  const defensiveRatio = point.midNetInflowRatio == null && point.smallNetInflowRatio == null
+    ? -point.mainNetInflowRatio
+    : (point.midNetInflowRatio ?? 0) + (point.smallNetInflowRatio ?? 0);
+  const bigOrderComponent = clamp1(bigOrderRatio / bigClamp);
+  const defensivePenalty = clamp1(defensiveRatio / defClamp);
   return Math.max(0, Math.min(100, 50 + amountComponent * amount + ratioComponent * ratio + bigOrderComponent * bigOrder - defensivePenalty * defensive));
 }

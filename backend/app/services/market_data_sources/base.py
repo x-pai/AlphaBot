@@ -167,6 +167,77 @@ class FundflowRow(TypedDict, total=False):
     netSmall: float
 
 
+class PlateFundflowPoint(TypedDict, total=False):
+    """板块逐日资金流（前端 PlateFlowHistoryPoint 契约）。
+
+    金额单位亿，占比单位 %。分档字段在来源只提供主力口径时为 None。
+    """
+
+    date: str  # YYYYMMDD
+    mainNetInflow: float
+    mainNetInflowRatio: float
+    superLargeNetInflow: Optional[float]
+    superLargeNetInflowRatio: Optional[float]
+    largeNetInflow: Optional[float]
+    largeNetInflowRatio: Optional[float]
+    midNetInflow: Optional[float]
+    midNetInflowRatio: Optional[float]
+    smallNetInflow: Optional[float]
+    smallNetInflowRatio: Optional[float]
+
+
+# 分档名 → (净额, 流入, 流出) 在 FundflowRow 中的字段名
+_FUNDFLOW_TIERS = {
+    "main": ("netInflow", "mainIn", "mainOut"),
+    "superLarge": ("netSuper", "superIn", "superOut"),
+    "large": ("netBig", "bigIn", "bigOut"),
+    "mid": ("netMedium", "mediumIn", "mediumOut"),
+    "small": ("netSmall", "smallIn", "smallOut"),
+}
+
+
+def aggregate_member_fundflow(flows: Dict[str, List["FundflowRow"]], days: int) -> List[PlateFundflowPoint]:
+    """成分股逐日资金流（万元）按日求和为板块资金流（亿 / %）。
+
+    占比 = 该档净额 / 该档流入流出之和；跨板块同口径可比，与官方板块口径有定义差异。
+    """
+    by_date: Dict[str, Dict[str, float]] = {}
+    for rows in flows.values():
+        for row in rows:
+            day = str(row.get("date") or "").replace("-", "")
+            if not day:
+                continue
+            acc = by_date.setdefault(day, {})
+            for tier, (net, inflow, outflow) in _FUNDFLOW_TIERS.items():
+                acc[tier] = acc.get(tier, 0.0) + num(row.get(net))
+                acc[f"{tier}Volume"] = acc.get(f"{tier}Volume", 0.0) + num(row.get(inflow)) + num(row.get(outflow))
+
+    def ratio(acc: Dict[str, float], tier: str) -> float:
+        volume = acc[f"{tier}Volume"]
+        return acc[tier] / volume * 100 if volume > 0 else 0.0
+
+    points: List[PlateFundflowPoint] = []
+    for day in sorted(by_date)[-days:]:
+        acc = by_date[day]
+        point: PlateFundflowPoint = {"date": day}
+        for tier in _FUNDFLOW_TIERS:
+            prefix = "mainNetInflow" if tier == "main" else f"{tier}NetInflow"
+            point[prefix] = acc[tier] / 1e4  # type: ignore[literal-required]
+            point[f"{prefix}Ratio"] = ratio(acc, tier)  # type: ignore[literal-required]
+        points.append(point)
+    return points
+
+
+def merge_plate_fundflow(
+    history: List[PlateFundflowPoint], today: Optional[PlateFundflowPoint], days: int,
+) -> List[PlateFundflowPoint]:
+    """历史与当日按日期合并（当日覆盖同日历史），升序取最近 days 日。"""
+    by_date = {point["date"]: point for point in history}
+    if today:
+        by_date[today["date"]] = today
+    return [by_date[day] for day in sorted(by_date)[-days:]]
+
+
 class MemberItem(TypedDict, total=False):
     """板块成员（成分 + 实时行情合成，前端 PlateMember 契约）。"""
 
@@ -229,6 +300,9 @@ class MarketDataSourceBase(ABC):
     """市场数据源抽象基类：换数据源 = 继承本类并实现全部领域方法。"""
 
     SUPPORTED_DATASETS: frozenset[str] = frozenset()
+    # 为 True 时实现 fetch_plate_fundflow_history / fetch_plate_fundflow_today，
+    # 服务层把日内不变的历史按交易日缓存，只按短 TTL 刷新当日。
+    supports_split_plate_fundflow: bool = False
 
     async def fetch_pool(self, kind: str, date: Optional[str] = None) -> List[PoolItem]:
         """涨停/炸板/跌停池。kind ∈ {'zt','zb','dt'}；date 为 YYYYMMDD。"""
@@ -257,6 +331,14 @@ class MarketDataSourceBase(ABC):
     async def fetch_plate_index(self, plate_id: str, count: int) -> List[IndexBarItem]:
         """板块指数日线。"""
         raise NotImplementedError
+
+    async def fetch_plate_fundflow(self, plate_id: str, days: int) -> List[PlateFundflowPoint]:
+        """板块逐日资金流。默认由本来源的成分股 + 个股资金流聚合；有原生板块资金流的来源应覆盖。"""
+        members = await self.fetch_members(plate_id)
+        codes = list(dict.fromkeys(code for member in members if (code := member.get("code"))))
+        if not codes:
+            return []
+        return aggregate_member_fundflow(await self.fetch_fundflow(codes, days), days)
 
     async def fetch_payoff(self, kind: str, date: Optional[str] = None) -> List[PayoffRawItem]:
         """赚钱效应名单。kind ∈ {'strong','hot','drawdown'}。"""

@@ -143,6 +143,14 @@ def members_key(plate_id: str, trade_date: str) -> str:
     return f"market:members:{plate_id}:{trade_date}"
 
 
+def plate_fundflow_key(plate_id: str, days: int, trade_date: str) -> str:
+    return f"market:plate-fundflow:{plate_id}:{days}:{trade_date}"
+
+
+def plate_fundflow_history_key(plate_id: str, days: int, trade_date: str) -> str:
+    return f"market:plate-fundflow-history:{plate_id}:{days}:{trade_date}"
+
+
 def plate_index_key(plate_id: str, count: int, trade_date: str) -> str:
     return f"market:plate-index:{plate_id}:{count}:{trade_date}"
 

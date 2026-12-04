@@ -13,6 +13,7 @@ from app.schemas.market import (
     IntradayEmotionData,
     LatestMarketContextData,
     PayoffData,
+    PlateFundflowData,
     PlateIndexData,
     PlateMembersData,
     PlateUniverseData,
@@ -150,6 +151,14 @@ async def get_trending():
 @router.get("/plate-members", response_model=ApiEnvelope[PlateMembersData])
 async def get_plate_members(plateId: str = Query(...)):
     return api_response(data=await MarketDomainService.get_plate_members(plateId))
+
+
+@router.get("/plate-fundflow", response_model=ApiEnvelope[PlateFundflowData])
+async def get_plate_fundflow(plateId: str = Query(...), days: int = Query(10, ge=1, le=10)):
+    try:
+        return api_response(data=await MarketDomainService.get_plate_fundflow(plateId, days))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/plate-index", response_model=ApiEnvelope[PlateIndexData])

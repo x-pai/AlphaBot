@@ -180,6 +180,26 @@ class FundflowData(MarketDataHealth):
     items: dict[str, list[FundflowRow]] = Field(default_factory=dict)
 
 
+class PlateFundflowItem(BaseModel):
+    """板块逐日资金流：金额单位亿，占比单位 %；分档字段在来源只提供主力口径时为 null。"""
+
+    date: str
+    mainNetInflow: float
+    mainNetInflowRatio: float
+    superLargeNetInflow: float | None = None
+    superLargeNetInflowRatio: float | None = None
+    largeNetInflow: float | None = None
+    largeNetInflowRatio: float | None = None
+    midNetInflow: float | None = None
+    midNetInflowRatio: float | None = None
+    smallNetInflow: float | None = None
+    smallNetInflowRatio: float | None = None
+
+
+class PlateFundflowData(MarketDataHealth):
+    items: list[PlateFundflowItem] = Field(default_factory=list)
+
+
 class TrendingPlateItem(BaseModel):
     plateId: str | None = None
     name: str | None = None

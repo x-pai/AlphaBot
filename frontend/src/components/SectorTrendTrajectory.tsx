@@ -38,14 +38,15 @@ type TopicHistoryPoint = {
   strengthScore: number;
   mainNetInflow: number;
   mainNetInflowRatio: number;
-  superLargeNetInflow: number;
-  superLargeNetInflowRatio: number;
-  largeNetInflow: number;
-  largeNetInflowRatio: number;
-  midNetInflow: number;
-  midNetInflowRatio: number;
-  smallNetInflow: number;
-  smallNetInflowRatio: number;
+  /** 分档字段：来源无分档（腾讯板块资金流）时为 null */
+  superLargeNetInflow: number | null;
+  superLargeNetInflowRatio: number | null;
+  largeNetInflow: number | null;
+  largeNetInflowRatio: number | null;
+  midNetInflow: number | null;
+  midNetInflowRatio: number | null;
+  smallNetInflow: number | null;
+  smallNetInflowRatio: number | null;
   rank: number;
   /** 兜底占位点（历史未加载）：不参与当日百分位与排名 */
   excluded?: boolean;

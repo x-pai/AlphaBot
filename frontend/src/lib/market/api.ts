@@ -4,7 +4,7 @@ import { filterTrendPlateUniverse } from './plateFilter';
 import {
   fetchPayoffList,
   fetchLatestMarketContext,
-  fetchFundflowBatch,
+  fetchPlateFundflow,
   fetchPlateIndexHistory,
   fetchPlateMembers,
   fetchPoolsBatch,
@@ -14,6 +14,7 @@ import {
   fetchTrendingPlates,
   fetchUniverseDomain,
   FUNDFLOW_MAX_DAYS,
+  type PlateFundflowPoint,
 } from './domain';
 import type {
   IntradayEmotionSnapshot,
@@ -430,58 +431,17 @@ export async function loadPlateDayKline(code: string, limit = 12): Promise<Plate
   }
 }
 
-// ── 板块资金流历史（plate_set 成分 + ddc fundflow/batch 按日聚合） ──
-
-export type PlateFlowHistoryPoint = {
-  date: string;
-  mainNetInflow: number;
-  mainNetInflowRatio: number;
-  superLargeNetInflow: number;
-  superLargeNetInflowRatio: number;
-  largeNetInflow: number;
-  largeNetInflowRatio: number;
-  midNetInflow: number;
-  midNetInflowRatio: number;
-  smallNetInflow: number;
-  smallNetInflowRatio: number;
-};
-
-type FundflowDayAggregate = {
-  main: number;
-  mainVolume: number;
-  superLarge: number;
-  superLargeVolume: number;
-  large: number;
-  largeVolume: number;
-  mid: number;
-  midVolume: number;
-  small: number;
-  smallVolume: number;
-};
-
-function emptyAggregate(): FundflowDayAggregate {
-  return {
-    main: 0,
-    mainVolume: 0,
-    superLarge: 0,
-    superLargeVolume: 0,
-    large: 0,
-    largeVolume: 0,
-    mid: 0,
-    midVolume: 0,
-    small: 0,
-    smallVolume: 0,
-  };
-}
-
-/** 净流入占比 = 净额 / 该类进出总成交 × 100 */
-function inflowRatio(net: number, volume: number): number {
-  return volume > 0 ? (net / volume) * 100 : 0;
-}
+// ── 板块资金流历史（后端 /market/plate-fundflow，来源跟随板块目录） ──
 
 /**
- * 板块资金流历史 = 成分股逐日主力净流入求和（自建口径，与外部终端口径
- * 官方板块口径有定义差异，但跨板块同口径可比）。服务端 day_count 上限 10。
+ * 板块逐日资金流。口径取决于板块目录来源：
+ * - 腾讯：官方板块主力净额，净占比 = 主力净额 / 板块成交额；无分档（分档字段为 null）。
+ * - 其他来源：成分股个股资金流按日求和，净占比 = 净额 / 该档流入流出之和，含分档。
+ */
+export type PlateFlowHistoryPoint = PlateFundflowPoint;
+
+/**
+ * 板块资金流历史，服务端上限 10 日。
  * 缓存按最新交易日锚定：盘中窗口仍在变化走短 TTL；收盘后/非交易日窗口不可变，
  * 长缓存到下一交易日（换日 key 自然失效），历史不再跟随实时节奏重拉。
  */
@@ -494,48 +454,13 @@ export async function loadPlateFlowHistory(code: string, limit = 10): Promise<Pl
     const closed = anchor !== today || isAfterMarketClose();
     return await cached<PlateFlowHistoryPoint[]>(
       buildMarketCacheKey('loadPlateFlowHistory', { code, days, anchor }),
+      // 盘中 3 分钟：后端历史按交易日缓存，刷新只拉当日（腾讯一次请求）
       closed ? TTL.hours(48) : TTL.minutes(3),
       false,
-      async () => {
-        const members = await loadPlateMembers(code);
-        const codes = members.map((member) => member.code);
-        if (codes.length === 0) return [];
-        const flows = await fetchFundflowBatch(codes, days);
-        const byDate = new Map<string, FundflowDayAggregate>();
-        flows.forEach((rows) => {
-          rows.forEach((row) => {
-            const acc = byDate.get(row.date) || emptyAggregate();
-            acc.main += row.netInflow;
-            acc.mainVolume += row.mainIn + row.mainOut;
-            acc.superLarge += row.netSuper;
-            acc.superLargeVolume += row.superIn + row.superOut;
-            acc.large += row.netBig;
-            acc.largeVolume += row.bigIn + row.bigOut;
-            acc.mid += row.netMedium;
-            acc.midVolume += row.mediumIn + row.mediumOut;
-            acc.small += row.netSmall;
-            acc.smallVolume += row.smallIn + row.smallOut;
-            byDate.set(row.date, acc);
-          });
-        });
-        // fundflow 单位万元，转亿
-        return Array.from(byDate.entries())
-          .sort(([left], [right]) => left.localeCompare(right))
-          .slice(-days)
-          .map(([date, acc]) => ({
-            date: date.replace(/-/g, ''),
-            mainNetInflow: acc.main / 1e4,
-            mainNetInflowRatio: inflowRatio(acc.main, acc.mainVolume),
-            superLargeNetInflow: acc.superLarge / 1e4,
-            superLargeNetInflowRatio: inflowRatio(acc.superLarge, acc.superLargeVolume),
-            largeNetInflow: acc.large / 1e4,
-            largeNetInflowRatio: inflowRatio(acc.large, acc.largeVolume),
-            midNetInflow: acc.mid / 1e4,
-            midNetInflowRatio: inflowRatio(acc.mid, acc.midVolume),
-            smallNetInflow: acc.small / 1e4,
-            smallNetInflowRatio: inflowRatio(acc.small, acc.smallVolume),
-          }));
-      },
+      async () => (await fetchPlateFundflow(code, days))
+        .map((point) => ({ ...point, date: point.date.replace(/-/g, '') }))
+        .sort((left, right) => left.date.localeCompare(right.date))
+        .slice(-days),
     );
   } catch (error) {
     console.warn('[market] loadPlateFlowHistory failed', { code, error });

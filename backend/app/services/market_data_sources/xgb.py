@@ -56,6 +56,7 @@ class XgbMarketDataSource(MarketDataSourceBase):
     SUPPORTED_DATASETS = frozenset({
         "pools", "universe", "surge", "quotes", "fundflow", "trending", "members",
         "plate_index", "payoff_strong",
+        "plate_fundflow",  # 基类默认：成分股 + 个股资金流聚合
     })
 
     async def _flash(self, path: str, params: dict[str, Any]) -> Any:

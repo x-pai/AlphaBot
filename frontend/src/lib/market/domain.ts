@@ -37,7 +37,8 @@ async function domainRequest<T>(path: string, params?: Record<string, string | n
         : path.startsWith('/market/pool/') ? `pool_${path.split('/').pop()}`
         : path === '/market/pools/batch' ? 'pools'
         : path === '/market/plate-members' ? 'members'
-        : path === '/market/plate-index' ? 'plate_index' : path.split('/').pop()!;
+        : path === '/market/plate-index' ? 'plate_index'
+        : path === '/market/plate-fundflow' ? 'plate_fundflow' : path.split('/').pop()!;
       reportMarketDataStatus([{ key, dataset, source: 'unknown', state: 'unavailable' }]);
     }
     throw error;
@@ -58,24 +59,19 @@ async function domainMapGet<T>(path: string, params?: Record<string, string | nu
   return result.items ?? {};
 }
 
-export type FundflowRow = {
-  prodCode: string;
+/** 板块逐日资金流：金额单位亿，占比单位 %；来源只提供主力口径时分档为 null。 */
+export type PlateFundflowPoint = {
   date: string;
-  mainIn: number;
-  mainOut: number;
-  netInflow: number;
-  superIn: number;
-  superOut: number;
-  netSuper: number;
-  bigIn: number;
-  bigOut: number;
-  netBig: number;
-  mediumIn: number;
-  mediumOut: number;
-  netMedium: number;
-  smallIn: number;
-  smallOut: number;
-  netSmall: number;
+  mainNetInflow: number;
+  mainNetInflowRatio: number;
+  superLargeNetInflow: number | null;
+  superLargeNetInflowRatio: number | null;
+  largeNetInflow: number | null;
+  largeNetInflowRatio: number | null;
+  midNetInflow: number | null;
+  midNetInflowRatio: number | null;
+  smallNetInflow: number | null;
+  smallNetInflowRatio: number | null;
 };
 
 export type TrendingPlate = {
@@ -151,17 +147,11 @@ export async function fetchQuoteSnapshots(codes: string[]): Promise<Record<strin
   return merged;
 }
 
-export async function fetchFundflowBatch(codes: string[], days: number): Promise<Map<string, FundflowRow[]>> {
-  const result = new Map<string, FundflowRow[]>();
-  if (codes.length === 0) return result;
-  const data = await domainMapGet<FundflowRow[]>('/market/fundflow', {
-    codes: codes.join(','),
-    days: Math.min(days, FUNDFLOW_MAX_DAYS),
+export async function fetchPlateFundflow(plateId: string, days: number): Promise<PlateFundflowPoint[]> {
+  return domainListGet<PlateFundflowPoint>('/market/plate-fundflow', {
+    plateId,
+    days: Math.max(1, Math.min(days, FUNDFLOW_MAX_DAYS)),
   });
-  Object.entries(data).forEach(([key, rows]) => {
-    if (Array.isArray(rows)) result.set(key, rows);
-  });
-  return result;
 }
 
 export async function fetchTrendingPlates(): Promise<TrendingPlate[]> {

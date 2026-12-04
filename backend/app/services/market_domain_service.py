@@ -15,7 +15,7 @@ from app.core.config import settings
 
 from app.services import market_cache
 from app.services.market_data_sources import MarketDataSourceFactory
-from app.services.market_data_sources.base import MarketPoolHistoryUnavailable
+from app.services.market_data_sources.base import MarketPoolHistoryUnavailable, merge_plate_fundflow
 from app.services.market_strategy_service import MarketStrategyService
 from app.services.trading_calendar_service import TradingCalendarService
 
@@ -26,6 +26,8 @@ class MarketDomainService:
     POOL_KINDS = ("zt", "zb", "dt")
     QUOTES_TTL_SECONDS = 20
     FUNDFLOW_INTRADAY_TTL_SECONDS = 3 * 60
+    PLATE_FUNDFLOW_MAX_DAYS = 10
+    PLATE_FUNDFLOW_TODAY_TTL_SECONDS = 3 * 60  # 拆分来源只刷新当日，单次一个上游请求
     MEMBERS_INTRADAY_TTL_SECONDS = 2 * 60
     PLATE_INDEX_INTRADAY_TTL_SECONDS = 5 * 60
     TRENDING_TTL_SECONDS = 15 * 60
@@ -592,6 +594,48 @@ class MarketDomainService:
             refresh_seconds=cls.MEMBERS_INTRADAY_TTL_SECONDS,
             fetch=lambda: source.fetch_members(plate_id),
             freshness_key=f"{source_name}:members:{plate_id}",
+        )
+
+    @classmethod
+    async def get_plate_fundflow(cls, plate_id: str, days: int) -> dict[str, Any]:
+        safe_days = max(1, min(int(days), cls.PLATE_FUNDFLOW_MAX_DAYS))
+        source_name, source = MarketDataSourceFactory.resolve("plate_fundflow")
+        trade_day = await cls._cache_trade_day()
+        cache_key = market_cache.source_key(
+            "plate_fundflow", source_name, market_cache.plate_fundflow_key(plate_id, safe_days, trade_day)
+        )
+        if getattr(source, "supports_split_plate_fundflow", False):
+            # 历史（截至前一交易日）日内不变：按交易日缓存，每板块每天只拉一次；
+            # 外层快照只按短 TTL 刷新当日，每次刷新仅一次上游请求。
+            history_key = market_cache.source_key(
+                "plate_fundflow", source_name,
+                market_cache.plate_fundflow_history_key(plate_id, safe_days, trade_day),
+            )
+
+            async def fetch() -> list[dict[str, Any]]:
+                history, today = await asyncio.gather(
+                    market_cache.cached_call(
+                        history_key, cls.TRADE_DAY_RETENTION_SECONDS,
+                        lambda: source.fetch_plate_fundflow_history(plate_id, safe_days),
+                    ),
+                    source.fetch_plate_fundflow_today(plate_id),
+                )
+                return merge_plate_fundflow(history, today, safe_days)
+
+            refresh_seconds = cls.PLATE_FUNDFLOW_TODAY_TTL_SECONDS
+        else:
+            def fetch():
+                return source.fetch_plate_fundflow(plate_id, safe_days)
+
+            refresh_seconds = cls.FUNDFLOW_INTRADAY_TTL_SECONDS
+        return await cls._cached_dataset(
+            dataset="plate_fundflow", source_name=source_name,
+            cache_key=cache_key,
+            trade_day=trade_day,
+            label="plate_fundflow",
+            refresh_seconds=refresh_seconds,
+            fetch=fetch,
+            freshness_key=f"{source_name}:plate_fundflow:{plate_id}:{safe_days}",
         )
 
     @classmethod
