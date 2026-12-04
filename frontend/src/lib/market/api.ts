@@ -291,7 +291,7 @@ export async function loadShortEmotion(days = 5): Promise<ShortEmotionSnapshot |
   }
 }
 
-// ── 板块宇宙（xgb plate/rank + plate/data，两笔请求覆盖全量） ──
+// ── 板块宇宙（后端 /market/universe：腾讯概念板块，成分股 ≥10；前端再按排除名单过滤） ──
 
 export async function loadPlateUniverse(): Promise<PlateFlow[]> {
   try {

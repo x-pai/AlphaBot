@@ -18,6 +18,11 @@ from app.services.market_data_sources.base import (
 PROXY = "https://proxy.finance.qq.com"
 HEADERS = {"Referer": "https://stockapp.finance.qq.com/mstats/"}
 PAGE_SIZE = 100
+# 板块目录只取概念板块（gn）：二级行业成分股多、无法说明题材，异动与趋势里几乎不会排进前列。
+# 板块目录、异动相关板块、趋势板块都从这里取数，改这一处即同步生效。
+BOARD_TYPES = ("gn",)
+# 成分股少于该数的概念不进入板块目录：几只股票就能左右涨跌与资金数据
+MIN_BOARD_MEMBERS = 10
 
 # 异动池：全市场涨幅 ≥ 该值的股票（与反包策略 nearSealPct 一致，涵盖全部涨停）
 SURGE_MIN_CHANGE = 7.0
@@ -32,7 +37,12 @@ STOCK_PLATES_CONCURRENCY = 5
 
 # 趋势板块（规则计算，非编辑推荐）：20 日、5 日均上涨且 5 日主力净流入为正，按 20 日涨幅取前 N
 TRENDING_LIMIT = 10
-TRENDING_MIN_MEMBERS = 10  # 过小的板块 20 日涨幅易被个股左右
+
+
+def _member_count(row: dict) -> int | None:
+    """板块目录 zgb = 上涨家数/成分股数；无法解析时返回 None（不据此剔除）。"""
+    breadth = re.fullmatch(r"(\d+)/(\d+)", str(row.get("zgb", "")))
+    return int(breadth[2]) if breadth else None
 
 
 def _scaled(value, divisor: int) -> float | None:
@@ -106,11 +116,12 @@ class TencentMarketDataSource(MarketDataSourceBase):
 
     @classmethod
     async def _board_rows(cls) -> list[dict]:
-        """板块目录原始行（二级行业 + 概念），供板块宇宙与趋势板块共用。"""
+        """板块目录原始行（BOARD_TYPES），供板块宇宙、异动相关板块与趋势板块共用。"""
         groups = await asyncio.gather(*(cls._rank(
             "/cgi/cgi-bin/rank/pt/getRank", {"board_type": kind, "sort_type": "priceRatio"},
-        ) for kind in ("hy2", "gn")))
-        return [row for rows in groups for row in rows]
+        ) for kind in BOARD_TYPES))
+        rows = [row for rows in groups for row in rows]
+        return [row for row in rows if (count := _member_count(row)) is None or count >= MIN_BOARD_MEMBERS]
 
     async def fetch_universe(self) -> list[dict]:
         result = []
@@ -325,11 +336,10 @@ class TencentMarketDataSource(MarketDataSourceBase):
         candidates = []
         for row in await self._board_rows():
             name = str(row.get("name") or "").strip()
-            breadth = re.fullmatch(r"(\d+)/(\d+)", str(row.get("zgb", "")))
             d20, d5 = finite_number(row.get("zdf_d20")), finite_number(row.get("zdf_d5"))
             flow5 = finite_number(row.get("zljlr_d5"))  # 万元
             if (
-                not name or name.startswith("昨日") or not breadth or int(breadth[2]) < TRENDING_MIN_MEMBERS
+                not name or name.startswith("昨日") or _member_count(row) is None
                 or d20 is None or d5 is None or flow5 is None or d20 <= 0 or d5 <= 0 or flow5 <= 0
             ):
                 continue

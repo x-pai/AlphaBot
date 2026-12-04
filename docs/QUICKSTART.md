@@ -22,7 +22,7 @@ pip install -r requirements.txt
 - **数据库**：`DATABASE_URL=sqlite:///./stock_assistant.db`（默认即可）
 - **LLM**：`LLM_MODEL`、`LLM_API_KEY`、`LLM_API_BASE`（见 `backend/.env.example`）
 - **数据源**：`DEFAULT_DATA_SOURCE=akshare`（无需 key）或 alphavantage/tushare 并填写对应 key
-- **市场主页**：示例配置使用腾讯报价、板块目录、成分股和板块日线，以及东方财富股票池和强势股榜；板块资金流、异动池和趋势推荐跟随板块目录来源（腾讯板块时：资金流取腾讯官方板块主力资金流；异动池取全市场涨幅 ≥7% 的股票，所属板块按当日异动密度排序，不提供异动原因文本；趋势推荐为规则计算：20 日、5 日均上涨且 5 日主力净流入为正的板块，按 20 日涨幅取前 10，描述中注明“规则计算”），成交额、人气和大面榜沿用同花顺。板块通过 `MARKET_DATA_BINDINGS='{"universe":"tencent","members":"tencent","plate_index":"tencent"}'` 整组切换，三个数据集必须使用同一套板块代码。已有部署需同步此配置并重启后端所有 worker，刷新前端页面；登录后通过 `/api/v1/market/source-info` 检查实际绑定。缓存按来源隔离，无需手动清空。恢复原 XGB/THS 配置时，设置 `DEFAULT_MARKET_DATA_SOURCE=xgb` 并清空 `MARKET_DATA_BINDINGS`。
+- **市场主页**：默认无需配置：腾讯报价、板块目录（只取概念板块，成分股不少于 10 只，并按前端排除名单过滤风格/事件类概念）、成分股和板块日线，以及东方财富股票池和强势股榜；板块资金流、异动池和趋势推荐跟随板块目录来源（腾讯板块时：资金流取腾讯官方板块主力资金流；异动池取全市场涨幅 ≥7% 的股票，所属板块按当日异动密度排序，不提供异动原因文本；趋势推荐为规则计算：20 日、5 日均上涨且 5 日主力净流入为正的板块，按 20 日涨幅取前 10，描述中注明“规则计算”），成交额、人气和大面榜沿用同花顺。需要覆盖时用 `MARKET_DATA_BINDINGS` 按数据集绑定；板块目录、成分股和板块日线（universe/members/plate_index）最终解析必须同源。已有部署中原有的整组腾讯绑定仍然有效，可保留也可清空。修改后重启后端所有 worker 并刷新前端页面；登录后通过 `/api/v1/market/source-info` 检查实际绑定。缓存按来源隔离，无需手动清空。XGB 数据源已移除，`DEFAULT_MARKET_DATA_SOURCE=xgb` 会在启动时报错。
 - **通达信配置**：设置 `DEFAULT_MARKET_DATA_SOURCE=tdxaidata` 并清空 `MARKET_DATA_BINDINGS` 全量切换，安装 `backend/requirements.txt` 并在本地私密配置提供 `TDXAIDATA_TOKEN`。接口口径、缺失能力、Docker 部署和验收方法见 [接入说明](../backend/docs/TDXAIDATA.md)。
 - **情绪专题**：配置 `TDX_API_BASE_URL`（及可选 `TDX_TIMEOUT`）获取市场日线；涨跌停池与资金数据由 AKShare 同步，网络需要代理时配置 `AKSHARE_USE_PROXY=True` 与 `AKSHARE_PROXY_URL`
 - **世界杯专题**：默认使用 Polymarket 与 ESPN 赛程；按需配置 `WORLDCUP_POLYMARKET_*`、`WORLDCUP_SCHEDULE_*`，需要赔率或赛程增强时再启用 `WORLDCUP_ODDS_API_*`、`WORLDCUP_API_FOOTBALL_*`

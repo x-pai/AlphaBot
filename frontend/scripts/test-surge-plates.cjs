@@ -32,6 +32,7 @@ test('keeps backend relevance order, drops excluded and duplicate boards, and ca
 });
 
 test('broad Tencent boards are excluded while 大消费 and 龙头股 stay', () => {
-  const broad = ['政府控股', '国企改革', 'TMT', '专精特新', '科创企业同股同权', '创投', '高送转'];
+  const broad = ['政府控股', '国企改革', 'TMT', '专精特新', '科创企业同股同权', '创投', '高送转',
+    '微盘股概念', '小盘股', '央企央资', '股权转让'];
   assert.deepEqual(relevantSurgePlates([...broad, '大消费', '龙头股', '光刻机'], 5), ['大消费', '龙头股', '光刻机']);
 });

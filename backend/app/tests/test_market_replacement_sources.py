@@ -65,7 +65,8 @@ async def test_tencent_preserves_quote_and_index_units_and_declares_actual_board
         source = tencent.TencentMarketDataSource()
         assert (await source.fetch_quotes(["600000"]))["600000"] == {"name": "测试", "price": 10.21, "change": -1.2}
         boards = await source.fetch_universe()
-        assert len(boards) == 4 and sorted(seen_offsets) == [0, 0, 1, 1]
+        # 板块目录只取概念（gn）：二级行业不再请求
+        assert len(boards) == 2 and sorted(seen_offsets) == [0, 1]
         assert {key: boards[0].get(key) for key in ("memberCount", "upCount", "downCount", "netFlow")} == {
             "memberCount": 21, "upCount": 18, "downCount": None, "netFlow": 2.5,
         }

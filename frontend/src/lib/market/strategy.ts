@@ -286,6 +286,10 @@ export const PUBLIC_STRATEGY: StrategyOverrides = {
       '科创企业同股同权',
       '创投',
       '高送转',
+      '微盘股概念',
+      '小盘股',
+      '央企央资',
+      '股权转让',
     ],
     excludePatterns: [
       '^昨日',

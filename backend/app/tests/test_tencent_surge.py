@@ -13,12 +13,16 @@ GAINERS = [
     {"code": "sz000004", "name": "戊", "zdf": "6.50"},
 ]
 # 板块成分数（腾讯板块目录 zgb = 上涨家数/成分数）
-BOARDS = {"hy2": [("ptA", "行业A", "3/10")], "gn": [("ptB", "宽概念B", "9/100"), ("ptC", "窄概念C", "2/4"), ("ptD", "概念D", "1/5")]}
+# ptE 成分股不足 10 只：不进入板块目录，即使有 2 只异动股也不参与
+BOARDS = {"hy2": [("ptA", "行业A", "3/10")], "gn": [
+    ("ptB", "宽概念B", "9/100"), ("ptC", "窄概念C", "2/12"), ("ptD", "概念D", "1/15"), ("ptE", "迷你概念E", "2/6"),
+]}
 PLATES = {
     "sh600001": {"plate": [{"id": "A", "name": "行业A"}], "concept": [
         {"id": "B", "name": "宽概念B"}, {"id": "C", "name": "窄概念C"}, {"id": "Z", "name": "不在目录"},
+        {"id": "E", "name": "迷你概念E"},
     ], "area": [{"id": "03001", "name": "广东"}]},
-    "sz000002": {"plate": [{"id": "A", "name": "行业A"}], "concept": [{"id": "B", "name": "宽概念B"}]},
+    "sz000002": {"plate": [{"id": "A", "name": "行业A"}], "concept": [{"id": "B", "name": "宽概念B"}, {"id": "E", "name": "迷你概念E"}]},
     "bj920001": {"concept": [{"id": "C", "name": "窄概念C"}, {"id": "D", "name": "概念D"}, {"id": "B", "name": "宽概念B"}]},
 }
 
@@ -34,6 +38,7 @@ def upstream(calls):
                 "total": len(GAINERS), "rank_list": GAINERS[offset:offset + count],
             }})
         if path.endswith("/pt/getRank"):
+            assert params["board_type"] == "gn", "板块目录只取概念"
             rows = [{"code": code, "name": name, "zgb": zgb} for code, name, zgb in BOARDS[params["board_type"]]]
             return httpx.Response(200, json={"code": 0, "data": {"total": len(rows), "rank_list": rows}})
         if path.endswith("/plateNew"):
@@ -54,9 +59,9 @@ async def test_tencent_surge_ranks_plates_by_surge_density_and_caches_membership
 
     assert [item["code"] for item in items] == ["600001", "000002", "920001"]  # 含北交所，止于 7%
     by_code = {item["code"]: item for item in items}
-    # 密度：窄概念C 2/4 > 行业A 2/10 > 宽概念B 3/100；概念D 只有 1 只异动股，不算相关；不在目录的忽略
-    assert by_code["600001"]["plates"] == ["窄概念C", "行业A", "宽概念B"]
-    assert by_code["000002"]["plates"] == ["行业A", "宽概念B"]
+    # 密度：窄概念C 2/12 > 宽概念B 3/100；行业A 不在概念目录、迷你概念E 成分不足 10、概念D 只有 1 只异动股、不在目录的都忽略
+    assert by_code["600001"]["plates"] == ["窄概念C", "宽概念B"]
+    assert by_code["000002"]["plates"] == ["宽概念B"]
     assert by_code["920001"]["plates"] == ["窄概念C", "宽概念B"]
     assert all(item["analysis"] is None for item in items)
     assert first_round.count("getBoardRankList") == 2  # 第 2 页出现 6.99% 即停止，不拉第 3 页
@@ -108,7 +113,7 @@ async def test_tencent_trending_is_rule_based_and_labeled(monkeypatch):
         monkeypatch.setattr(base, "_client", client)
         items = await tencent.TencentMarketDataSource().fetch_trending()
 
-    assert [item["plateId"] for item in items] == ["ptG1", "ptH1"]  # 按 20 日涨幅降序
+    assert [item["plateId"] for item in items] == ["ptG1"]  # 行业板块不在概念目录中
     assert items[0] == {
         "plateId": "ptG1", "name": "概念最强", "stocks": [],
         "description": "规则计算：近20日 +12.85%，近5日 +19.78%，5日主力净流入 24.06 亿",

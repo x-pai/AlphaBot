@@ -22,7 +22,7 @@ import { formatShortDate, isAfterMarketClose, normalizeCode, yyyymmdd } from './
 import { buildMainlineLanes } from './mainline';
 import { ensurePrivateStrategy, getStrategy, isPrivateLoaded } from './strategy';
 import { buildSectorTrendData } from './sectorTrend';
-import { relevantSurgePlates } from './plateFilter';
+import { filterTrendPlateUniverse, relevantSurgePlates } from './plateFilter';
 import { indexedDBCache } from '../indexedDBCache';
 import {
   DEFAULT_MARKET_SNAPSHOT,
@@ -316,8 +316,9 @@ async function loadLatestMarketContext(): Promise<LatestMarketContext> {
     latestDt,
     surge: (payload.surge ?? []).map((stock) => ({ ...stock, plates: relevantSurgePlates(stock.plates ?? []) })),
     conceptIndex,
-    baseUniverse: (payload.baseUniverse ?? []).filter(isCompletePlate),
-    trendUniverse: (payload.trendUniverse ?? payload.baseUniverse ?? []).filter(isCompletePlate),
+    // 排除名单在板块列表层面生效：被排除的概念在所有视图中都不出现
+    baseUniverse: filterTrendPlateUniverse((payload.baseUniverse ?? []).filter(isCompletePlate)),
+    trendUniverse: filterTrendPlateUniverse((payload.trendUniverse ?? payload.baseUniverse ?? []).filter(isCompletePlate)),
   };
 }
 
