@@ -51,7 +51,7 @@ class MarketDataSourceFactory:
     # 派生数据集：板块代码来自 universe，必须与其同源，不可单独绑定。
     _derived_bindings: Dict[str, str] = {"plate_fundflow": "universe"}
     # 默认跟随 universe 的数据集（板块名需与板块目录同一体系），但允许显式绑定覆盖。
-    _universe_followers = frozenset({"surge"})
+    _universe_followers = frozenset({"surge", "trending"})
 
     @classmethod
     def _validate_source_name(cls, source_name: str, setting_name: str) -> None:

@@ -30,6 +30,10 @@ BOARD_SIZE_TTL_SECONDS = 60 * 60
 STOCK_PLATES_TTL_SECONDS = 6 * 60 * 60
 STOCK_PLATES_CONCURRENCY = 5
 
+# 趋势板块（规则计算，替代 XGB 编辑推荐）：20 日、5 日均上涨且 5 日主力净流入为正，按 20 日涨幅取前 N
+TRENDING_LIMIT = 10
+TRENDING_MIN_MEMBERS = 10  # 过小的板块 20 日涨幅易被个股左右
+
 
 def _scaled(value, divisor: int) -> float | None:
     number = finite_number(value)
@@ -37,7 +41,9 @@ def _scaled(value, divisor: int) -> float | None:
 
 
 class TencentMarketDataSource(MarketDataSourceBase):
-    SUPPORTED_DATASETS = frozenset({"quotes", "universe", "members", "plate_index", "plate_fundflow", "surge"})
+    SUPPORTED_DATASETS = frozenset({
+        "quotes", "universe", "members", "plate_index", "plate_fundflow", "surge", "trending",
+    })
 
     def __init__(self) -> None:
         self._board_sizes: tuple[float, dict[str, int]] = (0.0, {})
@@ -98,20 +104,24 @@ class TencentMarketDataSource(MarketDataSourceBase):
             if offset >= total:
                 return list(items.values())
 
-    async def fetch_universe(self) -> list[dict]:
-        groups = await asyncio.gather(*(self._rank(
+    @classmethod
+    async def _board_rows(cls) -> list[dict]:
+        """板块目录原始行（二级行业 + 概念），供板块宇宙与趋势板块共用。"""
+        groups = await asyncio.gather(*(cls._rank(
             "/cgi/cgi-bin/rank/pt/getRank", {"board_type": kind, "sort_type": "priceRatio"},
         ) for kind in ("hy2", "gn")))
+        return [row for rows in groups for row in rows]
+
+    async def fetch_universe(self) -> list[dict]:
         result = []
-        for rows in groups:
-            for row in rows:
-                breadth = re.fullmatch(r"(\d+)/(\d+)", str(row.get("zgb", "")))
-                result.append({
-                    "code": row["code"], "name": row.get("name") or row["code"],
-                    "change": finite_number(row.get("zdf")), "netFlow": _scaled(row.get("zljlr"), 10_000),
-                    "upCount": int(breadth[1]) if breadth else None,
-                    "memberCount": int(breadth[2]) if breadth else None,
-                })
+        for row in await self._board_rows():
+            breadth = re.fullmatch(r"(\d+)/(\d+)", str(row.get("zgb", "")))
+            result.append({
+                "code": row["code"], "name": row.get("name") or row["code"],
+                "change": finite_number(row.get("zdf")), "netFlow": _scaled(row.get("zljlr"), 10_000),
+                "upCount": int(breadth[1]) if breadth else None,
+                "memberCount": int(breadth[2]) if breadth else None,
+            })
         if not result:
             raise MarketUpstreamUnavailable("腾讯未返回板块列表")
         return result
@@ -308,3 +318,26 @@ class TencentMarketDataSource(MarketDataSourceBase):
                 "analysis": None,
             })
         return result
+
+    # ── 趋势板块：规则计算，描述中明示，不冒充新闻催化 ──
+
+    async def fetch_trending(self) -> list[dict]:
+        candidates = []
+        for row in await self._board_rows():
+            name = str(row.get("name") or "").strip()
+            breadth = re.fullmatch(r"(\d+)/(\d+)", str(row.get("zgb", "")))
+            d20, d5 = finite_number(row.get("zdf_d20")), finite_number(row.get("zdf_d5"))
+            flow5 = finite_number(row.get("zljlr_d5"))  # 万元
+            if (
+                not name or name.startswith("昨日") or not breadth or int(breadth[2]) < TRENDING_MIN_MEMBERS
+                or d20 is None or d5 is None or flow5 is None or d20 <= 0 or d5 <= 0 or flow5 <= 0
+            ):
+                continue
+            candidates.append((d20, d5, flow5, row["code"], name))
+        candidates.sort(key=lambda item: (-item[0], -item[1], item[3]))
+        return [{
+            "plateId": code,
+            "name": name,
+            "description": f"规则计算：近20日 {d20:+.2f}%，近5日 {d5:+.2f}%，5日主力净流入 {flow5 / 1e4:.2f} 亿",
+            "stocks": [],
+        } for d20, d5, flow5, code, name in candidates[:TRENDING_LIMIT]]

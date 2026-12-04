@@ -512,10 +512,10 @@ export function buildConceptIndex(stocks: ConceptIndexStock[]): Map<string, stri
   return index;
 }
 
-// ── 催化层：xgb 趋势板块推荐（编辑性内容，仅作主线卡片展示与加分，不参与事实数据） ──
+// ── 催化层：趋势板块（XGB 为编辑推荐；腾讯/通达信为规则计算并在描述中注明；仅作主线卡片展示与加分，不参与事实数据） ──
 
 export type TrendingPlate = {
-  /** xgb plate_id（字符串），与板块宇宙 code 同源可直接匹配 */
+  /** 板块 ID，与同来源板块宇宙的 code 同源可直接匹配（trending 默认跟随板块目录来源） */
   plateId: string;
   name: string;
   description: string;

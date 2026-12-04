@@ -73,7 +73,7 @@ export type MarketMainlineLane = {
   score?: number;
   /** 近 5 个交易日（不含当日）题材上榜天数 */
   persistDays?: number;
-  /** xgb 趋势推荐的一句催化描述 */
+  /** 趋势板块的一句描述（规则计算来源会注明「规则计算」） */
   catalyst?: string;
 };
 

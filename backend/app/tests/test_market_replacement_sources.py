@@ -30,9 +30,9 @@ def test_default_migration_preserves_funds_and_keeps_tencent_board_ids_together(
     assert MarketDataSourceFactory.current_bindings() == bindings
     group = {key: "tencent" for key in ("universe", "members", "plate_index")}
     MarketDataSourceFactory.reconfigure(group)
-    # plate_fundflow、surge 跟随 universe 一起切到腾讯
+    # plate_fundflow、surge、trending 跟随 universe 一起切到腾讯
     assert MarketDataSourceFactory.current_bindings() == {
-        **bindings, **group, "plate_fundflow": "tencent", "surge": "tencent",
+        **bindings, **group, "plate_fundflow": "tencent", "surge": "tencent", "trending": "tencent",
     }
 
 

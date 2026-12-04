@@ -85,3 +85,46 @@ def test_surge_follows_universe_source_unless_explicitly_bound(monkeypatch):
 
     MarketDataSourceFactory.reconfigure({**group, "surge": "xgb"})  # 显式绑定仍可覆盖
     assert MarketDataSourceFactory.current_bindings()["surge"] == "xgb"
+
+
+async def test_tencent_trending_is_rule_based_and_labeled(monkeypatch):
+    def board(code, name, d20, d5, flow5, zgb="5/20"):
+        return {"code": code, "name": name, "zgb": zgb, "zdf_d20": d20, "zdf_d5": d5, "zljlr_d5": flow5}
+
+    rows = {
+        "hy2": [board("ptH1", "行业强", "5.00", "1.00", "30000")],
+        "gn": [
+            board("ptG1", "概念最强", "12.85", "19.78", "240600"),
+            board("ptG2", "五日回落", "9.00", "-0.50", "50000"),
+            board("ptG3", "资金流出", "8.00", "2.00", "-1"),
+            board("ptG4", "成分太少", "30.00", "9.00", "50000", zgb="3/9"),
+            board("ptG5", "昨日连板", "40.00", "9.00", "50000"),
+            board("ptG6", "二十日下跌", "-1.00", "5.00", "50000"),
+            board("ptG7", "缺字段", None, "5.00", "50000"),
+        ],
+    }
+
+    def handler(request):
+        kind = request.url.params["board_type"]
+        return httpx.Response(200, json={"code": 0, "data": {"total": len(rows[kind]), "rank_list": rows[kind]}})
+
+    monkeypatch.setattr(tencent, "TRENDING_LIMIT", 10)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        monkeypatch.setattr(base, "_client", client)
+        items = await tencent.TencentMarketDataSource().fetch_trending()
+
+    assert [item["plateId"] for item in items] == ["ptG1", "ptH1"]  # 按 20 日涨幅降序
+    assert items[0] == {
+        "plateId": "ptG1", "name": "概念最强", "stocks": [],
+        "description": "规则计算：近20日 +12.85%，近5日 +19.78%，5日主力净流入 24.06 亿",
+    }
+
+
+def test_trending_follows_universe_source_unless_explicitly_bound(monkeypatch):
+    monkeypatch.setattr(settings, "DEFAULT_MARKET_DATA_SOURCE", "tencent")
+    monkeypatch.setattr(MarketDataSourceFactory, "_explicit_bindings", {})
+    group = {key: "tencent" for key in ("universe", "members", "plate_index")}
+    MarketDataSourceFactory.reconfigure(group)
+    assert MarketDataSourceFactory.current_bindings()["trending"] == "tencent"
+    MarketDataSourceFactory.reconfigure({**group, "trending": "xgb"})  # 仍可绑回 XGB 编辑推荐
+    assert MarketDataSourceFactory.current_bindings()["trending"] == "xgb"
