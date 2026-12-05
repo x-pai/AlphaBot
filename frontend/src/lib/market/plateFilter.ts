@@ -4,7 +4,7 @@ import { getServerPlateFilter, type PlateFilterRules } from './plateFilterConfig
 import type { PlateFlow } from './api';
 
 /**
- * 板块过滤规则：优先使用后端下发的规则（唯一真相源 backend/app/core/market_filter.json），
+ * 板块过滤规则：优先使用后端下发的规则（唯一真相源 backend/app/config/market_filter.json），
  * 未加载时回落 strategy.ts 的 plateFilter 默认值；按规则对象引用做惰性编译缓存。
  */
 type CompiledFilter = {

@@ -11,7 +11,7 @@ export type MarketSourceInfo = {
   cacheNamespace: string;
   notice?: string | null;
   unavailable: string[];
-  /** 板块过滤规则（唯一真相源在后端 app/core/market_filter.json） */
+  /** 板块过滤规则（唯一真相源在后端 app/config/market_filter.json） */
   plateFilter?: PlateFilterRules;
 };
 // Source settings are fixed at backend startup; refresh the page after changing them.

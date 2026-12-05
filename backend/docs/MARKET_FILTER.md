@@ -1,7 +1,7 @@
 # 市场板块与股票过滤
 
 市场主页里出现的板块（板块列表、趋势候选、趋势板块、热力图）和个股题材（雁阵图、主线、异动），
-都经过两层过滤。规则的唯一来源是 [`app/core/market_filter.json`](../app/core/market_filter.json)，
+都经过两层过滤。规则的唯一来源是 [`app/config/market_filter.json`](../app/config/market_filter.json)，
 修改后重启后端即可生效，前端不需要重新构建。
 
 ## 第一层：是不是题材（`plates`）

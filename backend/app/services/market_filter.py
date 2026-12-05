@@ -1,4 +1,4 @@
-"""市场模块的股票与板块过滤规则：唯一真相源为 app/core/market_filter.json。
+"""市场模块的股票与板块过滤规则：唯一真相源为 app/config/market_filter.json。
 
 后端在接口出口过滤（板块目录、异动/股票池的相关板块、趋势板块、各类股票名单），
 并经 /market/source-info 把同一份规则下发给前端，前端只用它做降权与白名单。
@@ -15,7 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable
 
-CONFIG_PATH = Path(__file__).resolve().parents[1] / "core" / "market_filter.json"
+CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "market_filter.json"
 
 _ROMAN_SUFFIX = re.compile(r"[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]")
 _LATIN_ROMAN_TAIL = re.compile(r"([^A-Za-z0-9_])[IVX]{2,}$", re.IGNORECASE)

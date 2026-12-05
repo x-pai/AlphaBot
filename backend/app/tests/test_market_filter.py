@@ -1,4 +1,4 @@
-"""市场过滤规则：唯一真相源 app/core/market_filter.json，在后端接口出口生效并下发给前端。"""
+"""市场过滤规则：唯一真相源 app/config/market_filter.json，在后端接口出口生效并下发给前端。"""
 
 import json
 

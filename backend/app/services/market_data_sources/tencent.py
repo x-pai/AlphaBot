@@ -144,7 +144,7 @@ class TencentMarketDataSource(MarketDataSourceBase):
     async def _board_rows(cls) -> list[dict]:
         """板块目录原始行（BOARD_TYPES），供板块宇宙、异动相关板块与趋势板块共用。
 
-        在源头去掉排除名单（app/core/market_filter.json）中的板块与成分过少的板块，
+        在源头去掉排除名单（app/config/market_filter.json）中的板块与成分过少的板块，
         被排除的板块也就不会占用异动/股票池相关板块的排序名额。
         """
         groups = await asyncio.gather(*(cls._rank(

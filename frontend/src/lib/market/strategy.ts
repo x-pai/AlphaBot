@@ -189,7 +189,7 @@ export const PUBLIC_STRATEGY: StrategyOverrides = {
       flowIntensityShare: 0.35,
     },
   },
-  // 板块过滤规则的唯一真相源在后端（backend/app/core/market_filter.json），经 /market/source-info 下发；
+  // 板块过滤规则的唯一真相源在后端（backend/app/config/market_filter.json），经 /market/source-info 下发；
   // 后端已在接口出口过滤，这里只是 source-info 加载前的空默认值。
   plateFilter: {
     excludeExact: [],

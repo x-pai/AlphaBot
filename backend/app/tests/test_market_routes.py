@@ -2,6 +2,8 @@ import asyncio
 import logging
 import json
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -415,10 +417,11 @@ class TestMarketDomainServiceCaching:
     async def test_surge_skips_refresh_after_close_when_cache_exists(self, monkeypatch):
         latest_day = "20260831"
         cache_key = market_cache.source_key("surge", "tencent", market_cache.surge_key_for_day(latest_day))
+        after_close = datetime(2026, 8, 31, 15, 10, tzinfo=ZoneInfo("Asia/Shanghai")).timestamp()
         stored = {
             cache_key: {
                 "date": latest_day,
-                "fetchedAtTs": 0,
+                "fetchedAtTs": after_close,
                 "items": [{"code": "001", "name": "Surge"}],
             }
         }

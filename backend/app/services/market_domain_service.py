@@ -119,7 +119,8 @@ class MarketDomainService:
         return isinstance(payload, list) and bool(payload)
 
     @classmethod
-    def _pool_is_final(cls, day: str, payload: dict[str, Any]) -> bool:
+    def _pool_is_final(cls, day: str, payload: Any) -> bool:
+        """快照是否在该交易日 15:00 之后取得（收盘数据，不再变化）。"""
         close = datetime.strptime(day, "%Y%m%d").replace(hour=15, tzinfo=ZoneInfo("Asia/Shanghai"))
         return cls._trade_day_fetched_at(payload) >= close.timestamp()
 
@@ -188,11 +189,13 @@ class MarketDomainService:
             return cls._trade_day_items_from_payload(payload)
 
         if cls._has_successful_snapshot(payload) and not failed_at:
-            if closed:
+            # 收盘后只冻结收盘后取得的快照：开盘前或盘中取的（如 08:16 取到的其实是前一交易日的数）
+            # 在收盘后第一次被请求时再刷新一次，否则会被当成当日收盘数据一直沿用
+            if closed and cls._pool_is_final(trade_day, payload):
                 log_hit()
                 return cls._trade_day_items_from_payload(payload)
             fetched_at = cls._trade_day_fetched_at(payload)
-            if time.time() - fetched_at < refresh_seconds:
+            if not closed and time.time() - fetched_at < refresh_seconds:
                 log_hit()
                 return cls._trade_day_items_from_payload(payload)
 

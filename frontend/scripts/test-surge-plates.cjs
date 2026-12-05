@@ -20,7 +20,7 @@ function load(name, dependencies = {}, { loose = false } = {}) {
 
 // 过滤规则的唯一真相源在后端；这里与线上一致，经 plateFilterConfig 注入后端配置文件中的规则
 const backendPlates = JSON.parse(
-  fs.readFileSync(path.join(__dirname, '../../backend/app/core/market_filter.json'), 'utf8'),
+  fs.readFileSync(path.join(__dirname, '../../backend/app/config/market_filter.json'), 'utf8'),
 ).plates;
 // 后端按类别存放规则，经 /market/source-info 下发时展开为扁平结构；这里做同样的展开
 const backendRules = {

@@ -1,5 +1,5 @@
 /**
- * 后端下发的板块过滤规则（唯一真相源：backend/app/core/market_filter.json）。
+ * 后端下发的板块过滤规则（唯一真相源：backend/app/config/market_filter.json）。
  *
  * 由 client.ts 在加载 /market/source-info 时写入；任何市场数据读取都会先等待 source-info，
  * 所以过滤规则在数据处理前就已就绪。本模块不依赖其他市场模块，避免 client ↔ strategy 循环引用。
