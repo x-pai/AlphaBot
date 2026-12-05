@@ -1,10 +1,19 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { loadPlateFlowHistory, loadPlateMembers, loadTradingDays, type PlateFlowHistoryPoint, type PlateMember } from '@/lib/market/api';
-import { flowStrengthScore, percentileRank } from '@/lib/market/flowStrength';
-import { getStrategy } from '@/lib/market/strategy';
-import type { MarketTrendPanelData, MarketTrendStage, MarketTrendTopic } from '@/lib/market/types';
+import {
+  loadPlateFlowHistory,
+  loadPlateHeat,
+  loadPlateMembers,
+  loadTradingDays,
+  type PlateFlowHistoryPoint,
+  type PlateHeatData,
+  type PlateHeatItem,
+  type PlateHeatState,
+  type PlateMember,
+} from '@/lib/market/api';
+import { percentileRank } from '@/lib/market/percentile';
+import type { MarketTrendPanelData, MarketTrendTopic } from '@/lib/market/types';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { StockPreviewTooltip } from '@/components/StockPreviewTooltip';
 import SectorFlowHeatmap from '@/components/SectorFlowHeatmap';
@@ -31,50 +40,40 @@ type TrendMember = {
   limitPlate?: string;
 };
 
+/** 板块逐日资金流（只做描述：当天资金去了哪），附候选板块内的净占比排位。 */
 type TopicHistoryPoint = {
   date: string;
-  expmaValue: number;
-  expmaRatioPct: number;
-  strengthScore: number;
   mainNetInflow: number;
   mainNetInflowRatio: number;
-  /** 分档字段：来源无分档（腾讯板块资金流）时为 null */
-  superLargeNetInflow: number | null;
-  superLargeNetInflowRatio: number | null;
-  largeNetInflow: number | null;
-  largeNetInflowRatio: number | null;
-  midNetInflow: number | null;
-  midNetInflowRatio: number | null;
-  smallNetInflow: number | null;
-  smallNetInflowRatio: number | null;
-  rank: number;
-  /** 兜底占位点（历史未加载）：不参与当日百分位与排名 */
+  /** 当日在候选板块中的主力净占比排位（0~100，100 为最高）；单个候选时为 null */
+  flowRankPct: number | null;
+  /** 兜底占位点（历史未加载）：不参与排位 */
   excluded?: boolean;
 };
 
-type SectorPulseState = '加强' | '新启动' | '修复' | '分歧' | '退潮' | '冷却';
+/** 题材热度的一天：涨停家数与集中度（后端 theme_heat） */
+type HeatPoint = {
+  date: string;
+  count: number;
+  concentration: number;
+  state: PlateHeatState | null;
+};
 
 type TopicInsight = {
   topic: MarketTrendTopic;
   points: TopicHistoryPoint[];
   latest: TopicHistoryPoint;
-  state: SectorPulseState;
+  heat: PlateHeatItem | null;
+  heatPoints: HeatPoint[];
+  state: PlateHeatState | null;
   stateReason: string;
-  /** 排行榜右侧展示前一交易日的历史状态，避免与名称旁当日状态重复。 */
-  previousState: SectorPulseState;
-  scoreDelta1d: number;
-  scoreDelta3d: number;
-  scoreSlope3d: number | null;
-  flowDelta1d: number;
-  flowDelta3d: number;
+  /** 排行榜右侧展示前一交易日的状态，避免与名称旁当日状态重复。 */
+  previousState: PlateHeatState | null;
+  /** 近 5 个交易日涨停家次 */
+  ztSum5: number | null;
   flowSum3d: number | null;
-  expmaDelta1d: number;
-  rankDelta3d: number;
-  latestRank: number;
   breadthPct: number;
   ztPct: number;
-  moneyFlowRank: number;
-  scoreRank: number;
 };
 
 type RankingViewMode = 'today' | 'trend';
@@ -92,15 +91,6 @@ type LadderRow = {
   width: number;
 };
 
-/** 分区/脉冲阈值来自 strategy.ts 的 trend 节点（标定依据见该文件与回测记录）。 */const PHASE_STYLES: Record<MarketTrendStage, string> = {
-  主升: 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-200',
-  发酵: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-200',
-  分歧: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-950/40 dark:text-yellow-200',
-  震荡: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200',
-  退潮: 'bg-sky-100 text-sky-700 dark:bg-sky-950/40 dark:text-sky-200',
-  冷却: 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200',
-};
-
 const FLOW_META = {
   in: {
     label: '净流入',
@@ -112,27 +102,43 @@ const FLOW_META = {
   },
 } as const;
 
-const PULSE_STYLES: Record<SectorPulseState, string> = {
+const PULSE_STYLES: Record<PlateHeatState, string> = {
   加强: 'bg-rose-50 text-rose-700 dark:bg-rose-950/30 dark:text-rose-200',
   新启动: 'bg-orange-50 text-orange-700 dark:bg-orange-950/30 dark:text-orange-200',
-  修复: 'bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-200',
-  分歧: 'bg-yellow-50 text-yellow-700 dark:bg-yellow-950/30 dark:text-yellow-200',
+  持续: 'bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-200',
   退潮: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-200',
   冷却: 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200',
 };
 
-const PULSE_COLORS: Record<SectorPulseState, string> = {
+const PULSE_COLORS: Record<PlateHeatState, string> = {
   加强: '#e11d48',
   新启动: '#f97316',
-  修复: '#f59e0b',
-  分歧: '#eab308',
+  持续: '#f59e0b',
   退潮: '#10b981',
   冷却: '#64748b',
 };
 
+/** 状态含义（与后端 theme_heat 的判定一致）：10 日水平 + 近 3 日与前 7 日的方向 */
+const STATE_REASONS: Record<PlateHeatState, string> = {
+  加强: '涨停集中度已在高位且近 3 日继续抬升',
+  新启动: '此前不活跃，近 3 日涨停明显集中',
+  持续: '涨停集中度保持在活跃水平，方向不明显',
+  退潮: '仍有热度，但近 3 日涨停集中度明显回落',
+  冷却: '近 10 日涨停与随机水平相当，题材不活跃',
+};
+
+function StateBadge({ state, className }: { state: PlateHeatState | null; className?: string }) {
+  if (!state) return <span className={cn('rounded-full bg-muted/40 px-2 py-0.5 text-[10px] text-muted-foreground', className)}>--</span>;
+  return <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-medium', PULSE_STYLES[state], className)}>{state}</span>;
+}
+
 function shortDate(value: string) {
   if (!value || value.length < 8) return value;
   return `${value.slice(5, 7)}-${value.slice(8, 10)}`;
+}
+
+function isoFromCompact(value: string) {
+  return value.length === 8 ? `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}` : value;
 }
 
 function formatPercent(value: number | null, digits = 2) {
@@ -145,11 +151,6 @@ function formatSignedYi(value: number | null) {
   if (value == null || !Number.isFinite(value)) return '--';
   const amount = value;
   return `${amount >= 0 ? '+' : ''}${amount.toFixed(1)}亿`;
-}
-
-function formatSignedPoints(value: number | null, suffix = '分') {
-  if (value == null || !Number.isFinite(value)) return '--';
-  return `${value >= 0 ? '+' : ''}${value.toFixed(1)}${suffix}`;
 }
 
 function formatSignedYiOptional(value: number | null) {
@@ -168,19 +169,29 @@ function formatRatio(value: number) {
   return `${Math.round(value * 100)}%`;
 }
 
+/** 集中度倍数：1 为随机水平 */
+function formatTimes(value: number | null | undefined) {
+  if (value == null || !Number.isFinite(value)) return '--';
+  return `${value.toFixed(2)}x`;
+}
+
+/** 候选内排位：100 为最高 → “前 x%” */
+function formatRankPct(value: number | null) {
+  if (value == null || !Number.isFinite(value)) return '--';
+  return `前 ${Math.max(1, Math.round(100 - value))}%`;
+}
+
 function boardHeightLabel(lbc: number) {
   if (lbc <= 1) return '首板';
   return `${lbc}板`;
 }
 
-function deltaFromTail(values: number[], offset: number) {
-  if (values.length === 0) return 0;
-  const latest = values[values.length - 1] || 0;
-  const previous = values[Math.max(0, values.length - 1 - offset)] ?? values[0] ?? 0;
-  return latest - previous;
+/** 同花顺热度展示：名次 · 热度原值 · 上榜记录 */
+function thsHotLabel(hot: NonNullable<MarketTrendTopic['thsHot']>) {
+  return `同花顺热度 #${hot.rank} · ${Math.round(hot.heat)}${hot.hotTag ? ` · ${hot.hotTag}` : ''}`;
 }
 
-/** 最近4个交易日资金强度的线性回归拟合，3个间隔，单位：分/日。 */
+/** 最近 4 个交易日集中度的线性回归拟合（3 个间隔），斜率单位：倍/日。 */
 function linearRegressionFit(values: number[]): { slope: number; intercept: number } | null {
   if (values.length < 4) return null;
   const window = values.slice(-4);
@@ -188,13 +199,8 @@ function linearRegressionFit(values: number[]): { slope: number; intercept: numb
   const yMean = window.reduce((sum, value) => sum + value, 0) / window.length;
   const numerator = window.reduce((sum, value, index) => sum + (index - xMean) * (value - yMean), 0);
   const denominator = window.reduce((sum, _value, index) => sum + (index - xMean) ** 2, 0);
-  if (denominator === 0) return null;
   const slope = numerator / denominator;
   return { slope, intercept: yMean - slope * xMean };
-}
-
-function linearRegressionSlope(values: number[]): number | null {
-  return linearRegressionFit(values)?.slope ?? null;
 }
 
 function sumTail(values: number[], length: number): number | null {
@@ -202,121 +208,34 @@ function sumTail(values: number[], length: number): number | null {
   return values.slice(-length).reduce((sum, value) => sum + value, 0);
 }
 
-function calcExpma(values: number[], period = 3) {
-  if (values.length === 0) return [];
-  const alpha = 2 / (period + 1);
-  const result: number[] = [values[0]];
-  for (let i = 1; i < values.length; i += 1) {
-    result.push(alpha * values[i] + (1 - alpha) * result[i - 1]);
-  }
-  return result;
-}
-
-function fallbackHistoryPoint(topic: MarketTrendTopic, rank: number): TopicHistoryPoint {
+function fallbackHistoryPoint(topic: MarketTrendTopic): TopicHistoryPoint {
   return {
     date: topic.date,
-    expmaValue: 0,
-    expmaRatioPct: 0,
-    strengthScore: 50,
     mainNetInflow: topic.moneyFlow,
     mainNetInflowRatio: 0,
-    superLargeNetInflow: 0,
-    superLargeNetInflowRatio: 0,
-    largeNetInflow: 0,
-    largeNetInflowRatio: 0,
-    midNetInflow: 0,
-    midNetInflowRatio: 0,
-    smallNetInflow: 0,
-    smallNetInflowRatio: 0,
-    rank,
+    flowRankPct: null,
     excluded: true,
   };
 }
 
 function buildTopicHistory(flowPoints: PlateFlowHistoryPoint[], topic: MarketTrendTopic): TopicHistoryPoint[] {
-  if (flowPoints.length === 0) return [fallbackHistoryPoint(topic, 0)];
-
-  // 折线 = 主力净流入占比（净额/主力买卖总额）的 EXPMA(3)，单位 %；
-  // 旧口径按各板块自身最大净流入归一，多线叠画在同一轴上是伪对比，已废弃
-  const expma = calcExpma(flowPoints.map((point) => point.mainNetInflowRatio), 3);
-
-  return flowPoints.map((point, index) => ({
-    date: `${point.date.slice(0, 4)}-${point.date.slice(4, 6)}-${point.date.slice(6, 8)}`,
-    expmaValue: expma[index] ?? point.mainNetInflowRatio ?? 0,
-    expmaRatioPct: expma[index] ?? point.mainNetInflowRatio ?? 0,
-    strengthScore: flowStrengthScore(point, 50),
+  if (flowPoints.length === 0) return [fallbackHistoryPoint(topic)];
+  return flowPoints.map((point) => ({
+    date: isoFromCompact(point.date),
     mainNetInflow: point.mainNetInflow,
     mainNetInflowRatio: point.mainNetInflowRatio,
-    superLargeNetInflow: point.superLargeNetInflow,
-    superLargeNetInflowRatio: point.superLargeNetInflowRatio,
-    largeNetInflow: point.largeNetInflow,
-    largeNetInflowRatio: point.largeNetInflowRatio,
-    midNetInflow: point.midNetInflow,
-    midNetInflowRatio: point.midNetInflowRatio,
-    smallNetInflow: point.smallNetInflow,
-    smallNetInflowRatio: point.smallNetInflowRatio,
-    rank: 0,
+    flowRankPct: null,
   }));
 }
 
-function rankDeltaFromTail(points: TopicHistoryPoint[], offset: number) {
-  const latest = points[points.length - 1]?.rank;
-  const previous = points[Math.max(0, points.length - 1 - offset)]?.rank;
-  if (!latest || !previous) return 0;
-  return previous - latest;
-}
-
-function classifyPulse(topic: MarketTrendTopic, points: TopicHistoryPoint[]) {
-  const { zones, pulseDelta3d: PULSE_DELTA3D } = getStrategy().trend;
-  const SCORE_ZONE_MAIN = zones.main;
-  const SCORE_ZONE_STRONG = zones.strong;
-  const scores = points.map((point) => point.strengthScore);
-  const expma = points.map((point) => point.expmaRatioPct);
-  const flows = points.map((point) => point.mainNetInflow);
-  const latestScore = scores[scores.length - 1] ?? topic.score;
-  const scoreDelta1d = deltaFromTail(scores, 1);
-  const scoreDelta3d = deltaFromTail(scores, 3);
-  const flowDelta1d = deltaFromTail(flows, 1);
-  const flowDelta3d = deltaFromTail(flows, 3);
-  const expmaDelta1d = deltaFromTail(expma, 1);
-  const latestRatio = points[points.length - 1]?.mainNetInflowRatio ?? 0;
-  const latestRank = points[points.length - 1]?.rank ?? 0;
-  const rankDelta3d = rankDeltaFromTail(points, 3);
-  const validPoints = points.filter((point) => !point.excluded);
-  const scoreSlope3d = linearRegressionSlope(validPoints.map((point) => point.strengthScore));
-  const flowSum3d = sumTail(validPoints.map((point) => point.mainNetInflow), 3);
-  const metrics = { scoreDelta1d, scoreDelta3d, scoreSlope3d, flowDelta1d, flowDelta3d, flowSum3d, expmaDelta1d, rankDelta3d, latestRank };
-
-  if (latestScore >= SCORE_ZONE_MAIN && scoreDelta3d >= PULSE_DELTA3D && flowDelta3d >= 0 && latestRatio >= 0) {
-    return { state: '加强' as const, stateReason: '主力净流入与净占比同步走强，趋势仍在抬升', ...metrics };
-  }
-  if (latestScore >= SCORE_ZONE_STRONG && rankDelta3d >= 3 && flowDelta3d > 0) {
-    return { state: '新启动' as const, stateReason: '近几日主力排名快速抬升，具备资金新启动特征', ...metrics };
-  }
-  if (scoreDelta3d > 0 && flowDelta3d > 0 && latestRatio > 0 && latestScore < SCORE_ZONE_MAIN) {
-    return { state: '修复' as const, stateReason: '资金重新回流，但强度中枢仍低于主升区', ...metrics };
-  }
-  if (latestScore >= 50 && (scoreDelta1d < 0 || flowDelta1d < 0 || expmaDelta1d < 0) && latestRatio > -1.5) {
-    return { state: '分歧' as const, stateReason: '板块仍有活跃度，但主力净流入开始放缓', ...metrics };
-  }
-  if (scoreDelta3d <= -PULSE_DELTA3D || flowDelta3d < 0 || latestRatio < -2) {
-    return { state: '退潮' as const, stateReason: '真实资金流持续走弱，排名与强度中枢下移', ...metrics };
-  }
-  return { state: '冷却' as const, stateReason: '当前缺少持续强化信号，资金尚未形成明确方向', ...metrics };
-}
-
-function rankChip(delta: number) {
-  if (delta > 0) return `较3日 +${delta}`;
-  if (delta < 0) return `较3日 ${delta}`;
-  return '较3日 持平';
-}
-
-function buildStateNote(point: TopicHistoryPoint, previous?: TopicHistoryPoint | null) {
-  const flowDelta = point.mainNetInflow - (previous?.mainNetInflow ?? point.mainNetInflow);
-  if (point.mainNetInflowRatio >= 0 && flowDelta > 0) return '主力回流加速，板块承接增强。';
-  if (point.mainNetInflowRatio >= 0 && flowDelta <= 0) return '资金仍偏正，但边际增量开始放缓。';
-  if (point.mainNetInflowRatio < 0 && flowDelta > 0) return '抛压尚在缓解，处于修复观察阶段。';
-  return '资金分歧偏大，更多在核心股间博弈。';
+function buildHeatPoints(heat: PlateHeatData | null, item: PlateHeatItem | null): HeatPoint[] {
+  if (!heat || !item) return [];
+  return heat.dates.map((date, index) => ({
+    date: isoFromCompact(date),
+    count: item.counts[index] ?? 0,
+    concentration: item.concentration[index] ?? 1,
+    state: item.states[index] ?? null,
+  }));
 }
 
 function buildLadderRows(stockTags: Record<string, MarketTrendPanelData['stockTags'][string]>, members: TrendMember[]): LadderRow[] {
@@ -357,6 +276,8 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
   const [sortBy, setSortBy] = useState<{ key: MemberSortKey; dir: 'asc' | 'desc' }>({ key: 'changePercent', dir: 'desc' });
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyDates, setHistoryDates] = useState<string[]>([]);
+  const [heat, setHeat] = useState<PlateHeatData | null>(null);
+  const [heatLoading, setHeatLoading] = useState(true);
   const [detailHoverIndex, setDetailHoverIndex] = useState<number | null>(null);
 
   useEffect(() => {
@@ -403,111 +324,69 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
   }, [data.stockTags, selectedId]);
 
   const historiesWithRank = useMemo(() => {
-    // All candidate histories arrive as one snapshot, independent of UI selection.
-    // Exclude stale/non-candidate histories and use a neutral amount term for a singleton.
-    const flowsByDate = new Map<string, number[]>();
+    // 资金只做描述：每天在候选板块中的主力净占比排位（不同日期、不同板块可比，不受大盘整体流向影响）
+    const ratiosByDate = new Map<string, number[]>();
     topics.forEach((topic) => {
       (histories[topic.id] || []).forEach((point) => {
         if (point.excluded) return;
-        const values = flowsByDate.get(point.date) || [];
-        values.push(point.mainNetInflow);
-        flowsByDate.set(point.date, values);
+        const values = ratiosByDate.get(point.date) || [];
+        values.push(point.mainNetInflowRatio);
+        ratiosByDate.set(point.date, values);
       });
     });
-    const scored = new Map(topics.map((topic) => [topic.id, (histories[topic.id] || []).map((point) => {
-      const values = flowsByDate.get(point.date) || [];
-      return {
-        ...point,
-        strengthScore: point.excluded ? point.strengthScore : flowStrengthScore(point, values.length > 1 ? percentileRank(values, point.mainNetInflow) : 50),
-      };
-    })]));
-    const rankRows = new Map<string, Array<{ id: string; score: number; flow: number }>>();
-    scored.forEach((points, topicId) => {
-      points.forEach((point) => {
-        if (point.excluded) return;
-        const rows = rankRows.get(point.date) || [];
-        rows.push({ id: topicId, score: point.strengthScore, flow: point.mainNetInflow });
-        rankRows.set(point.date, rows);
-      });
-    });
-    const rankMap = new Map<string, Map<string, number>>();
-    rankRows.forEach((rows, date) => {
-      const ranked = [...rows].sort((a, b) => b.score - a.score || b.flow - a.flow);
-      rankMap.set(date, new Map(ranked.map((row, index) => [row.id, index + 1])));
-    });
-
     return Object.fromEntries(
-      topics.map((topic, topicIndex) => {
-        const scoredPoints = scored.get(topic.id);
-        const basePoints = scoredPoints?.length ? scoredPoints : [fallbackHistoryPoint(topic, topicIndex + 1)];
+      topics.map((topic) => {
+        const points = histories[topic.id]?.length ? histories[topic.id] : [fallbackHistoryPoint(topic)];
         return [
           topic.id,
-          basePoints.map((point) => ({
-            ...point,
-            rank:
-              rankMap.get(point.date)?.get(topic.id) || point.rank || topicIndex + 1,
-          })),
+          points.map((point) => {
+            const values = ratiosByDate.get(point.date) || [];
+            return { ...point, flowRankPct: point.excluded || values.length < 2 ? null : percentileRank(values, point.mainNetInflowRatio) };
+          }),
         ];
       })
     ) as Record<string, TopicHistoryPoint[]>;
   }, [histories, topics]);
 
   const topicInsights = useMemo(() => {
-    const scoreRankMap = new Map(
-      [...topics]
-        .sort((a, b) => b.score - a.score || b.moneyFlow - a.moneyFlow)
-        .map((topic, index) => [topic.id, index + 1])
-    );
-    const flowRankMap = new Map(
-      [...topics]
-        .sort((a, b) => b.moneyFlow - a.moneyFlow || b.score - a.score)
-        .map((topic, index) => [topic.id, index + 1])
-    );
-
-    return topics
-      .map((topic, index) => {
-        const points = historiesWithRank[topic.id] || [fallbackHistoryPoint(topic, index + 1)];
-        const latest = points[points.length - 1] || points[0];
-        const pulse = classifyPulse(topic, points);
-        const previousPoints = points.length > 1 ? points.slice(0, -1) : points;
-        const previousPulse = classifyPulse(topic, previousPoints);
-        return {
-          topic,
-          points,
-          latest,
-          state: pulse.state,
-          stateReason: pulse.stateReason,
-          previousState: previousPulse.state,
-          scoreDelta1d: pulse.scoreDelta1d,
-          scoreDelta3d: pulse.scoreDelta3d,
-          scoreSlope3d: pulse.scoreSlope3d,
-          flowDelta1d: pulse.flowDelta1d,
-          flowDelta3d: pulse.flowDelta3d,
-          flowSum3d: pulse.flowSum3d,
-          expmaDelta1d: pulse.expmaDelta1d,
-          rankDelta3d: pulse.rankDelta3d,
-          latestRank: pulse.latestRank || latest.rank || index + 1,
-          breadthPct: topic.breadth * 100,
-          ztPct: topic.ztRatio * 100,
-          moneyFlowRank: flowRankMap.get(topic.id) || topics.length,
-          scoreRank: scoreRankMap.get(topic.id) || topics.length,
-        } satisfies TopicInsight;
-      })
-      .sort((a, b) => b.topic.score - a.topic.score || b.scoreDelta3d - a.scoreDelta3d);
-  }, [historiesWithRank, topics]);
+    const heatById = new Map((heat?.items || []).map((item) => [item.plateId, item]));
+    return topics.map((topic) => {
+      const points = historiesWithRank[topic.id] || [fallbackHistoryPoint(topic)];
+      const latest = points[points.length - 1] || points[0];
+      const item = heatById.get(topic.id) ?? null;
+      const heatPoints = buildHeatPoints(heat, item);
+      const state = item?.state ?? (heat ? '冷却' : null); // 后端只返回近期有涨停的板块，缺席即不活跃
+      const validFlows = points.filter((point) => !point.excluded).map((point) => point.mainNetInflow);
+      return {
+        topic,
+        points,
+        latest,
+        heat: item,
+        heatPoints,
+        state,
+        stateReason: state ? STATE_REASONS[state] : '题材热度加载中或暂不可用',
+        previousState: item ? item.states[item.states.length - 2] ?? null : state,
+        ztSum5: item ? sumTail(item.counts, 5) : heat ? 0 : null,
+        flowSum3d: sumTail(validFlows, 3),
+        breadthPct: topic.breadth * 100,
+        ztPct: topic.ztRatio * 100,
+      } satisfies TopicInsight;
+    });
+  }, [heat, historiesWithRank, topics]);
 
   const todayTopicInsights = useMemo(
     () =>
       [...topicInsights]
-        .sort((a, b) => b.topic.score - a.topic.score || b.topic.moneyFlow - a.topic.moneyFlow || b.latest.strengthScore - a.latest.strengthScore)
+        .sort((a, b) => b.topic.score - a.topic.score || b.topic.moneyFlow - a.topic.moneyFlow)
         .slice(0, 10),
     [topicInsights]
   );
 
+  // 趋势最强 = 近 10 日涨停集中度最高（回测中对未来几日题材活跃度最有区分度的指标）
   const trendTopicInsights = useMemo(
     () =>
       [...topicInsights]
-        .sort((a, b) => (b.scoreSlope3d ?? -Infinity) - (a.scoreSlope3d ?? -Infinity))
+        .sort((a, b) => (b.heat?.level ?? 0) - (a.heat?.level ?? 0) || (b.heat?.recent ?? 0) - (a.heat?.recent ?? 0))
         .slice(0, 10),
     [topicInsights]
   );
@@ -549,13 +428,22 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
     return () => { active = false; };
   }, [topics]);
 
+  useEffect(() => {
+    let active = true;
+    setHeatLoading(true);
+    loadPlateHeat(topics.map((topic) => topic.id))
+      .then((result) => { if (active) setHeat(result); })
+      .finally(() => { if (active) setHeatLoading(false); });
+    return () => { active = false; };
+  }, [topics]);
+
   const pulseSummary = useMemo(() => {
-    const count = (state: SectorPulseState) => topicInsights.filter((item) => item.state === state).length;
+    const count = (state: PlateHeatState) => topicInsights.filter((item) => item.state === state).length;
     return [
-      { label: '连续强势', value: count('加强'), note: '真实资金强度与趋势继续抬升' },
-      { label: '新启动', value: count('新启动'), note: '近几日历史排名快速抬升' },
-      { label: '修复中', value: count('修复'), note: '分歧后主力资金重新回流' },
-      { label: '分歧/退潮', value: count('分歧') + count('退潮'), note: '资金斜率转弱，需要观察承接' },
+      { label: '加强', value: count('加强') },
+      { label: '新启动', value: count('新启动') },
+      { label: '持续', value: count('持续') },
+      { label: '退潮', value: count('退潮') },
     ];
   }, [topicInsights]);
 
@@ -589,8 +477,9 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
   );
 
   const expansionMetrics = useMemo(() => {
-    const availableMembers = selectedMembers.filter((m): m is TrendMember & {changePercent: number; amount: number; netFlow: number; turnoverRate: number} =>
-      m.changePercent != null && m.amount != null && m.netFlow != null && m.turnoverRate != null);
+    // 只要求涨跌幅与成交额；资金可能缺失（东财限频冷却时），缺失不应让整只股票从统计里消失
+    const availableMembers = selectedMembers.filter((m): m is TrendMember & {changePercent: number; amount: number} =>
+      m.changePercent != null && m.amount != null);
     const total = availableMembers.length;
     if (total === 0) {
       return {
@@ -598,13 +487,14 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
         advPct: 0,
         strongCount: 0,
         positiveFlowCount: 0,
-        positiveFlowPct: 0,
+        flowTotal: 0,
         coreAmountShare: 0,
       };
     }
     const advancers = availableMembers.filter((member) => member.changePercent > 0).length;
     const strongCount = availableMembers.filter((member) => member.changePercent >= 3).length;
-    const positiveFlowCount = availableMembers.filter((member) => member.netFlow > 0).length;
+    const flowMembers = availableMembers.filter((member) => member.netFlow != null);
+    const positiveFlowCount = flowMembers.filter((member) => (member.netFlow ?? 0) > 0).length;
     const totalAmount = availableMembers.reduce((sum, member) => sum + member.amount, 0) || 1;
     const coreAmountShare =
       availableMembers
@@ -617,14 +507,15 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
       advPct: (advancers / total) * 100,
       strongCount,
       positiveFlowCount,
-      positiveFlowPct: (positiveFlowCount / total) * 100,
+      flowTotal: flowMembers.length,
       coreAmountShare: coreAmountShare * 100,
     };
   }, [selectedMembers]);
 
   const structureRoles = useMemo(() => {
-    const availableMembers = selectedMembers.filter((m): m is TrendMember & {changePercent: number; amount: number; netFlow: number; turnoverRate: number} =>
-      m.changePercent != null && m.amount != null && m.netFlow != null && m.turnoverRate != null);
+    // 只要求涨跌幅与成交额；资金可能缺失（东财限频冷却时），缺失不应让整只股票从统计里消失
+    const availableMembers = selectedMembers.filter((m): m is TrendMember & {changePercent: number; amount: number} =>
+      m.changePercent != null && m.amount != null);
     if (!selectedTopic) return [] as StructureRole[];
     const topAmountMember = [...availableMembers].sort((a, b) => (b.amount ?? -Infinity) - (a.amount ?? -Infinity) || (b.netFlow ?? -Infinity) - (a.netFlow ?? -Infinity))[0];
     const topMomentumMember = [...availableMembers].sort((a, b) => (b.changePercent ?? -Infinity) - (a.changePercent ?? -Infinity) || (b.netFlow ?? -Infinity) - (a.netFlow ?? -Infinity))[0];
@@ -646,7 +537,9 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
         role: '中军',
         name: topAmountMember.name,
         code: topAmountMember.code,
-        note: `成交额 ${formatYi(topAmountMember.amount)}，${topAmountMember.netFlow != null && topAmountMember.netFlow >= 0 ? '承接资金较强' : '容量承接仍待确认'}`,
+        note: topAmountMember.netFlow == null
+          ? `成交额 ${formatYi(topAmountMember.amount)}，暂无主力资金数据`
+          : `成交额 ${formatYi(topAmountMember.amount)}，主力 ${formatSignedYi(topAmountMember.netFlow)}`,
       });
     }
     if (follower) {
@@ -688,7 +581,7 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
           <div>
             <div className="text-base font-semibold text-foreground">题材趋势</div>
             <div className="mt-1 max-w-[760px] text-xs leading-5 text-muted-foreground">
-              结合当日活跃度与历史资金持续性观察题材变化；下方热力图可对比当前候选板块近 10 个交易日的资金表现。
+              今日截面看当天谁最强；趋势视角看近 10 日涨停集中度，回答“题材还有没有人炒”（不预测涨跌）。下方热力图逐日记录资金去向。
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
               <span>基础样本 {data.sampleStats.baseCount}</span>
@@ -729,8 +622,8 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
                   <div className="text-sm font-semibold text-foreground">活跃板块排行榜</div>
                   <div className="mt-1 text-xs text-muted-foreground">
                     {viewMode === 'today'
-                      ? '按当日综合强度重排，优先回答“现在谁最活跃”。'
-                      : '切到 3 日趋势排行，仅按3日强度斜率排序。'}
+                      ? '按当日涨幅、资金、上涨家数、涨停与同花顺热度综合排序，回答“今天谁最强”。'
+                      : `按近 10 日涨停集中度排序，回答“哪些题材在持续”${heat?.intraday ? '（含盘中数据）' : ''}。`}
                   </div>
                 </div>
                 <div className="inline-flex rounded-full border border-border/60 bg-background p-1 shadow-sm">
@@ -782,77 +675,67 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
                             同题材 {item.topic.relatedPlates.length}
                           </span>
                         ) : null}
-                        <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-medium shadow-sm', PULSE_STYLES[item.state])}>{item.state}</span>
+                        <StateBadge state={item.state} className="shadow-sm" />
                       </div>
                       <div className="mt-1 line-clamp-1 text-xs leading-5 text-muted-foreground">
                         {viewMode === 'today'
-                          ? `上涨占比 ${item.breadthPct.toFixed(0)}% · 涨停占比 ${item.ztPct.toFixed(1)}%`
-                          : `${item.stateReason} · ${rankChip(item.rankDelta3d)}`}
+                          ? `上涨占比 ${item.breadthPct.toFixed(0)}% · 涨停占比 ${item.ztPct.toFixed(1)}%${item.topic.thsHot ? ` · ${thsHotLabel(item.topic.thsHot)}` : ''}`
+                          : item.stateReason}
                       </div>
                     </div>
-                    <div>
-                      <div className="text-xs text-muted-foreground">{viewMode === 'today' ? '综合强度' : '最新资金强度'}</div>
-                      <div className="mt-1 text-sm font-semibold text-foreground">
-                        {viewMode === 'today' ? item.topic.score.toFixed(1) : item.latest.strengthScore.toFixed(1)}
-                      </div>
-                    </div>
-                    <div>
-                      {viewMode === 'today' ? (
-                        <>
+                    {viewMode === 'today' ? (
+                      <>
+                        <div>
+                          <div className="text-xs text-muted-foreground">综合强度</div>
+                          <div className="mt-1 text-sm font-semibold text-foreground">{item.topic.score.toFixed(1)}</div>
+                        </div>
+                        <div>
                           <div className="text-xs text-muted-foreground">今日资金</div>
                           <div className={cn('mt-1 text-sm font-semibold', item.topic.moneyFlow >= 0 ? 'text-rose-600' : 'text-emerald-600')}>
                             {formatSignedYi(item.topic.moneyFlow)}
                           </div>
-                        </>
-                      ) : (
-                        <>
-                          <div className="text-xs text-muted-foreground">1日强度变化</div>
-                          <div className={cn('mt-1 text-sm font-semibold', item.scoreDelta1d >= 0 ? 'text-rose-600' : 'text-emerald-600')}>
-                            {formatSignedPoints(item.scoreDelta1d, '')}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                    <div>
-                      {viewMode === 'today' ? (
-                        <>
-                          <div className="text-xs text-muted-foreground">阶段涨跌</div>
+                        </div>
+                        <div>
+                          <div className="text-xs text-muted-foreground">今日涨跌</div>
                           <div className={cn('mt-1 text-sm font-semibold', item.topic.changePct >= 0 ? 'text-rose-600' : 'text-emerald-600')}>
                             {formatPercent(item.topic.changePct, 1)}
                           </div>
-                        </>
-                      ) : (
-                        <>
-                          <div className="text-xs text-muted-foreground">3日强度斜率</div>
-                          <div className={cn('mt-1 text-sm font-semibold', (item.scoreSlope3d ?? 0) >= 0 ? 'text-rose-600' : 'text-emerald-600')}>
-                            {formatSignedPoints(item.scoreSlope3d, '')}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                    <div>
-                      {viewMode === 'today' ? (
-                        <>
+                        </div>
+                        <div>
                           <div className="text-xs text-muted-foreground">涨停家数</div>
                           <div className="mt-1 text-sm font-semibold text-foreground">{item.topic.ztCount}家</div>
-                        </>
-                      ) : (
-                        <>
-                          <div className="text-xs text-muted-foreground">近3日净流入</div>
-                          <div className={cn('mt-1 text-sm font-semibold', (item.flowSum3d ?? 0) >= 0 ? 'text-rose-600' : 'text-emerald-600')}>
-                            {formatSignedYiOptional(item.flowSum3d)}
+                        </div>
+                        <div className="text-right">
+                          <div className="text-xs text-muted-foreground">昨日状态</div>
+                          <StateBadge state={item.previousState} className="mt-1 inline-flex" />
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div>
+                          <div className="text-xs text-muted-foreground">10日集中度</div>
+                          <div className="mt-1 text-sm font-semibold text-foreground">{formatTimes(item.heat?.level)}</div>
+                        </div>
+                        <div>
+                          <div className="text-xs text-muted-foreground">近3日</div>
+                          <div className={cn('mt-1 text-sm font-semibold', (item.heat?.recent ?? 0) >= (item.heat?.prior ?? 0) ? 'text-rose-600' : 'text-emerald-600')}>
+                            {formatTimes(item.heat?.recent)}
                           </div>
-                        </>
-                      )}
-                    </div>
-                    <div className="text-right">
-                      <div className="text-xs text-muted-foreground">{viewMode === 'today' ? '历史状态' : '历史位次'}</div>
-                      {viewMode === 'today' ? (
-                        <div className={cn('mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium', PULSE_STYLES[item.previousState])}>{item.previousState}</div>
-                      ) : (
-                        <div className="mt-1 text-sm font-semibold text-foreground">#{item.latestRank}</div>
-                      )}
-                    </div>
+                        </div>
+                        <div>
+                          <div className="text-xs text-muted-foreground">前7日</div>
+                          <div className="mt-1 text-sm font-semibold text-foreground">{formatTimes(item.heat?.prior)}</div>
+                        </div>
+                        <div>
+                          <div className="text-xs text-muted-foreground">近5日涨停</div>
+                          <div className="mt-1 text-sm font-semibold text-foreground">{item.ztSum5 == null ? '--' : `${item.ztSum5}家次`}</div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-xs text-muted-foreground">昨日状态</div>
+                          <StateBadge state={item.previousState} className="mt-1 inline-flex" />
+                        </div>
+                      </>
+                    )}
                   </button>
                 );
               })}
@@ -864,44 +747,40 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
             <div className="border-b border-border/60 px-4 py-3.5">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="text-sm font-semibold text-foreground">板块轨迹详情 · {selectedInsight.topic.name}</div>
-                  <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-medium shadow-sm', PULSE_STYLES[selectedInsight.state])}>
-                    {selectedInsight.state}
-                  </span>
+                  <StateBadge state={selectedInsight.state} className="shadow-sm" />
                 </div>
                 <div className="mt-1 text-xs leading-5 text-muted-foreground">{selectedInsight.stateReason}</div>
               </div>
               <div className="p-4">
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div className="rounded-[18px] border border-border/60 px-3.5 py-3">
-                    <div className="text-xs text-muted-foreground">当前资金强度</div>
-                    <strong className="mt-1.5 block text-xl font-semibold text-foreground">{selectedInsight.latest.strengthScore.toFixed(1)}</strong>
+                    <div className="text-xs text-muted-foreground">题材热度（10日集中度）</div>
+                    <strong className="mt-1.5 block text-xl font-semibold text-foreground">{formatTimes(selectedInsight.heat?.level)}</strong>
                     <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
-                      <span>今日主力</span>
-                      <span className={selectedInsight.topic.moneyFlow >= 0 ? 'text-rose-600' : 'text-emerald-600'}>{formatSignedYi(selectedInsight.topic.moneyFlow)}</span>
+                      <span>近3日 / 前7日</span>
+                      <span className="text-foreground">{formatTimes(selectedInsight.heat?.recent)} / {formatTimes(selectedInsight.heat?.prior)}</span>
                     </div>
                     <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
-                      <span>今日综合强度</span>
-                      <span className="text-foreground">{selectedInsight.topic.score.toFixed(1)}</span>
-                    </div>
-                    <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
-                      <span>涨停家数</span>
-                      <span className="text-foreground">{selectedInsight.topic.ztCount}家</span>
+                      <span>近5日涨停</span>
+                      <span className="text-foreground">{selectedInsight.ztSum5 == null ? '--' : `${selectedInsight.ztSum5}家次`}</span>
                     </div>
                   </div>
                   <div className="rounded-[18px] border border-border/60 px-3.5 py-3">
-                    <div className="text-xs text-muted-foreground">3日强度斜率</div>
-                    <strong className={cn('mt-1.5 block text-xl font-semibold', (selectedInsight.scoreSlope3d ?? 0) >= 0 ? 'text-rose-600' : 'text-emerald-600')}>
-                      {formatSignedPoints(selectedInsight.scoreSlope3d, '')}
+                    <div className="text-xs text-muted-foreground">今日资金</div>
+                    <strong className={cn('mt-1.5 block text-xl font-semibold', selectedInsight.topic.moneyFlow >= 0 ? 'text-rose-600' : 'text-emerald-600')}>
+                      {formatSignedYi(selectedInsight.topic.moneyFlow)}
                     </strong>
                     <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span>净占比 · 候选内</span>
+                      <span className="text-foreground">
+                        {selectedInsight.latest.excluded ? '--' : formatPercent(selectedInsight.latest.mainNetInflowRatio, 1)} · {formatRankPct(selectedInsight.latest.flowRankPct)}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
                       <span>近3日净流入</span>
                       <span className={cn(selectedInsight.flowSum3d == null || selectedInsight.flowSum3d >= 0 ? 'text-rose-600' : 'text-emerald-600')}>
                         {formatSignedYiOptional(selectedInsight.flowSum3d)}
                       </span>
-                    </div>
-                    <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
-                      <span>历史位次</span>
-                      <span className="text-foreground">#{selectedInsight.latestRank}</span>
                     </div>
                   </div>
                   <div className="rounded-[18px] border border-border/60 px-3.5 py-3">
@@ -912,61 +791,48 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
                       <span className="text-foreground">{selectedInsight.ztPct.toFixed(1)}%</span>
                     </div>
                     <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
-                      <span>阶段涨跌</span>
+                      <span>今日涨跌</span>
                       <span className={selectedInsight.topic.changePct >= 0 ? 'text-rose-600' : 'text-emerald-600'}>{formatPercent(selectedInsight.topic.changePct, 1)}</span>
                     </div>
                   </div>
                 </div>
                 <div className="mt-4 space-y-4">
-                  <div className="text-xs text-muted-foreground">近 {Math.min(selectedInsight.points.length, 10)} 个交易日资金强度轨迹</div>
-                  {(() => {
-                    const sparkPoints = selectedInsight.points.slice(-10);
-                    const scoreValues = sparkPoints.map((point) => point.strengthScore);
-                    const scoreMin = Math.min(...scoreValues);
-                    const scoreMax = Math.max(...scoreValues);
-                    const scoreRange = scoreMax - scoreMin || 1;
+                  <div className="text-xs text-muted-foreground">
+                    近 {selectedInsight.heatPoints.length || 10} 个交易日涨停集中度（点线 1x 为随机水平）
+                  </div>
+                  {selectedInsight.heatPoints.length === 0 ? (
+                    <div className="rounded-[18px] border border-dashed border-border/70 px-3 py-6 text-center text-xs text-muted-foreground">
+                      {heatLoading ? '正在加载题材热度…' : heat ? '近 20 个交易日该板块没有涨停' : '题材热度暂不可用'}
+                    </div>
+                  ) : (() => {
+                    const sparkPoints = selectedInsight.heatPoints;
+                    const flowByDate = new Map(selectedInsight.points.filter((point) => !point.excluded).map((point) => [point.date, point]));
+                    const values = sparkPoints.map((point) => point.concentration);
+                    const yMin = Math.min(0.8, ...values);
+                    const yMax = Math.max(2, ...values);
+                    const yRange = yMax - yMin || 1;
                     const previewIndex = detailHoverIndex ?? Math.max(0, sparkPoints.length - 1);
-                    const activePoint = detailHoverIndex !== null ? sparkPoints[detailHoverIndex] : null;
-                    const activePrev = detailHoverIndex !== null ? sparkPoints[Math.max(0, detailHoverIndex - 1)] : null;
-                    const scoreY = (value: number) => 108 - ((value - scoreMin) / scoreRange) * 94;
+                    const activePoint = detailHoverIndex !== null ? sparkPoints[detailHoverIndex] ?? null : null;
+                    const activeFlow = activePoint ? flowByDate.get(activePoint.date) ?? null : null;
+                    const scoreY = (value: number) => 108 - ((value - yMin) / yRange) * 94;
                     const sparkX = (index: number) => (sparkPoints.length <= 1 ? 160 : (320 * index) / (sparkPoints.length - 1));
-                    const regressionPoints = sparkPoints
-                      .map((point, index) => ({ point, index }))
-                      .filter(({ point }) => !point.excluded)
-                      .slice(-4);
-                    const regression = linearRegressionFit(regressionPoints.map(({ point }) => point.strengthScore));
-                    const regressionLine = regression && regressionPoints.length === 4
+                    const regression = linearRegressionFit(values);
+                    const regressionStart = sparkPoints.length - 4;
+                    const regressionLine = regression
                       ? {
-                          x1: sparkX(regressionPoints[0].index),
+                          x1: sparkX(regressionStart),
                           y1: scoreY(regression.intercept),
-                          x2: sparkX(regressionPoints[3].index),
+                          x2: sparkX(regressionStart + 3),
                           y2: scoreY(regression.intercept + regression.slope * 3),
                         }
-                      : null;
-                    const activeState = activePoint
-                      ? classifyPulse(
-                          { ...selectedInsight.topic, score: activePoint.strengthScore, moneyFlow: activePoint.mainNetInflow },
-                          sparkPoints.slice(0, previewIndex + 1)
-                        ).state
                       : null;
 
                     return (
                       <>
                         <div className="relative" onMouseLeave={() => setDetailHoverIndex(null)}>
                           <svg viewBox="0 0 320 132" className="h-[136px] w-full">
-                            <text x="2" y="10" fontSize="8" fill="currentColor" opacity="0.5">资金强度</text>
-                            <path
-                              d={sparkPoints
-                                .map((point, index) => {
-                                  const x = sparkX(index);
-                                  return `${index === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${scoreY(point.strengthScore).toFixed(1)}`;
-                                })
-                                .join(' ')}
-                              fill="none"
-                              stroke={selectedInsight.topic.color}
-                              strokeWidth="3"
-                              strokeLinecap="round"
-                            />
+                            <text x="2" y="10" fontSize="8" fill="currentColor" opacity="0.5">涨停集中度</text>
+                            <line x1="0" x2="320" y1={scoreY(1)} y2={scoreY(1)} stroke="#64748b" strokeWidth="1" strokeDasharray="2 4" opacity="0.45" />
                             {regressionLine ? (
                               <line
                                 x1={regressionLine.x1}
@@ -979,25 +845,30 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
                                 opacity="0.85"
                               />
                             ) : null}
+                            <path
+                              d={sparkPoints
+                                .map((point, index) => `${index === 0 ? 'M' : 'L'} ${sparkX(index).toFixed(1)} ${scoreY(point.concentration).toFixed(1)}`)
+                                .join(' ')}
+                              fill="none"
+                              stroke={selectedInsight.topic.color}
+                              strokeWidth="3"
+                              strokeLinecap="round"
+                            />
                             {sparkPoints.map((point, index, arr) => {
                               const x = sparkX(index);
-                              const y = scoreY(point.strengthScore);
-                              const recentStart = Math.max(0, arr.length - 5);
-                              const isRecent = index >= recentStart;
-                              const state = classifyPulse(
-                                { ...selectedInsight.topic, score: point.strengthScore, moneyFlow: point.mainNetInflow },
-                                arr.slice(0, index + 1)
-                              ).state;
+                              const y = scoreY(point.concentration);
+                              const isRecent = index >= Math.max(0, arr.length - 5);
                               const isActive = index === previewIndex;
+                              const ring = point.state ? PULSE_COLORS[point.state] : selectedInsight.topic.color;
                               return (
                                 <g key={`spark-${point.date}`}>
                                   {isRecent ? <line x1={x} y1="14" x2={x} y2="110" stroke="currentColor" opacity={isActive ? 0.12 : 0.06} strokeDasharray="3 5" /> : null}
                                   <circle
                                     cx={x}
                                     cy={y}
-                                    r={isRecent ? (isActive ? 5.6 : 4.6) : index === arr.length - 1 ? 4.5 : 3}
+                                    r={isRecent ? (isActive ? 5.6 : 4.6) : 3.4}
                                     fill={isRecent ? '#ffffff' : selectedInsight.topic.color}
-                                    stroke={isRecent ? PULSE_COLORS[state] : selectedInsight.topic.color}
+                                    stroke={ring}
                                     strokeWidth={isRecent ? (isActive ? 3 : 2.2) : 0}
                                     onMouseEnter={() => setDetailHoverIndex(index)}
                                   />
@@ -1006,30 +877,43 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
                                       {shortDate(point.date)}
                                     </text>
                                   )}
-                                  {isRecent && isActive ? (
+                                  {isRecent && isActive && point.state ? (
                                     <text x={x} y={Math.max(14, y - 10)} textAnchor="middle" fontSize="9" fill="currentColor" opacity="0.82">
-                                      {state}
+                                      {point.state}
                                     </text>
                                   ) : null}
                                 </g>
                               );
                             })}
                           </svg>
-                          {activePoint && activeState ? (
+                          {activePoint ? (
                             <div className="pointer-events-none absolute right-2 top-2 rounded-[16px] border border-border/70 bg-background/95 px-3 py-2 text-[11px] shadow-[0_16px_30px_rgba(15,23,42,0.12)] backdrop-blur-sm">
                               <div className="flex items-center gap-2">
-                                <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-medium', PULSE_STYLES[activeState])}>{activeState}</span>
+                                <StateBadge state={activePoint.state} />
                                 <span className="text-muted-foreground">{shortDate(activePoint.date)}</span>
                               </div>
-                              <div className="mt-1 text-foreground">{buildStateNote(activePoint, activePrev)}</div>
+                              <div className="mt-1 text-foreground">
+                                涨停 {activePoint.count} 家 · 集中度 {formatTimes(activePoint.concentration)}
+                              </div>
                               <div className="mt-1 text-muted-foreground">
-                                资金强度 {activePoint.strengthScore.toFixed(1)} · 净流入 {formatSignedYi(activePoint.mainNetInflow)} · 净占比 {formatPercent(activePoint.mainNetInflowRatio, 1)}
+                                {activeFlow
+                                  ? `主力 ${formatSignedYi(activeFlow.mainNetInflow)} · 净占比 ${formatPercent(activeFlow.mainNetInflowRatio, 1)} · 候选内${formatRankPct(activeFlow.flowRankPct)}`
+                                  : '当日无资金数据'}
                               </div>
                             </div>
                           ) : null}
                         </div>
                         <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground">
                           <span>彩环点: 近5日状态</span>
+                          {regression ? (
+                            <span>
+                              虚线: 近4日斜率{' '}
+                              <span className={regression.slope >= 0 ? 'text-rose-600' : 'text-emerald-600'}>
+                                {regression.slope >= 0 ? '+' : ''}{regression.slope.toFixed(2)}x/日
+                              </span>
+                            </span>
+                          ) : null}
+                          <span>集中度 = (涨停家数+1)/(按板块大小与当日全市场涨停率应有家数+1)</span>
                         </div>
                       </>
                     );
@@ -1051,7 +935,7 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                             <span>上涨家数 {expansionMetrics.advancers} / {selectedMembers.length || '--'}</span>
                             <span className="h-3 w-px bg-border/60" />
-                            <span>净流入为正 {expansionMetrics.positiveFlowCount} / {selectedMembers.length || '--'}</span>
+                            <span>净流入为正 {expansionMetrics.flowTotal > 0 ? `${expansionMetrics.positiveFlowCount} / ${expansionMetrics.flowTotal}` : '--'}</span>
                           </div>
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                             <span>涨幅超 3% {expansionMetrics.strongCount} 家</span>
@@ -1113,10 +997,11 @@ export default function SectorTrendTrajectory({ data, onSelectStock }: SectorTre
                 <span className={cn('rounded-full px-2.5 py-0.5 font-medium', FLOW_META[selectedTopic.flow].badge)}>
                   {FLOW_META[selectedTopic.flow].label}
                 </span>
-                <span className={cn('rounded-full px-2.5 py-0.5 font-medium', PHASE_STYLES[selectedTopic.phase])}>{selectedTopic.phase}</span>
+                {selectedInsight?.state ? <span className={cn('rounded-full px-2.5 py-0.5 font-medium', PULSE_STYLES[selectedInsight.state])}>{selectedInsight.state}</span> : null}
                 <span className="rounded-full bg-muted/30 px-2.5 py-0.5 text-muted-foreground">综合强度 {selectedTopic.score.toFixed(1)}</span>
+                {selectedTopic.thsHot ? <span className="rounded-full bg-violet-50 px-2.5 py-0.5 text-violet-700 dark:bg-violet-950/30 dark:text-violet-200">{thsHotLabel(selectedTopic.thsHot)}</span> : null}
                 <span className={cn('rounded-full px-2.5 py-0.5', selectedTopic.changePct >= 0 ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/30 dark:text-rose-300' : 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/30 dark:text-emerald-300')}>
-                  阶段涨跌 {formatPercent(selectedTopic.changePct)}
+                  今日涨跌 {formatPercent(selectedTopic.changePct)}
                 </span>
               </div>
               {selectedTopic.relatedPlates && selectedTopic.relatedPlates.length > 0 ? (

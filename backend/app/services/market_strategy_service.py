@@ -84,15 +84,6 @@ class MarketStrategyService:
                 "lowZbcMax": 0,
             }
         },
-        "flowStrength": {
-            "amount": 0,
-            "ratio": 0,
-            "bigOrder": 0,
-            "defensive": 0,
-            "ratioClamp": 0,
-            "bigClamp": 0,
-            "defClamp": 0,
-        },
     }
     DEFAULT_PAYLOAD = {"version": DEFAULT_VERSION, "private": DEFAULT_PRIVATE}
     DEFAULTS_PATH = Path(__file__).resolve().parents[2] / "data/strategy/private.defaults.json"

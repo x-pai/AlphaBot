@@ -52,8 +52,8 @@ export default function SectorFlowHeatmap({ rows, dates, loading, selectedId, on
               </TooltipPrimitive.Trigger>
               <TooltipPrimitive.Portal>
                 <TooltipContent side="bottom" align="start" className={cn(TOOLTIP_SURFACE, 'max-w-[min(320px,calc(100vw-24px))] text-[11px] leading-5')}>
-                  <p>横向看持续性，纵向看资金关注方向。点击板块查看详情，置顶仅调整本页顺序。</p>
-                  <p className="mt-1.5">净占比 = 主力净额 / 主力买卖总额。按当前候选板块的当前成分股聚合，板块之间可能重叠。</p>
+                  <p>逐日记录主力资金去向，描述当天发生了什么。回测显示板块资金次日基本不延续，题材持续性请看趋势视角的涨停集中度。点击板块查看详情，置顶仅调整本页顺序。</p>
+                  <p className="mt-1.5">净占比 = 主力净额 / 板块成交额（腾讯来源，主力 = 超大单 + 大单）；其他来源按成分股聚合，分母为主力买卖总额。板块之间成分股可能重叠。</p>
                   <p className="mt-1.5">颜色深浅按占比绝对值：深色 ≥ 8%，中色 3%–8%，浅色 &lt; 3%，灰色为 0。虚线表示缺失；近 5 日数据不齐时不计算汇总。</p>
                 </TooltipContent>
               </TooltipPrimitive.Portal>

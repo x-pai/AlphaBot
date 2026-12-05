@@ -586,7 +586,7 @@ class TestMarketStrategyService:
 
         payload = MarketStrategyService.DEFAULT_PAYLOAD
         assert payload["version"] == MarketStrategyService.DEFAULT_VERSION
-        assert set(payload["private"]) == {"mainline", "rebound", "relay", "flowStrength"}
+        assert set(payload["private"]) == {"mainline", "rebound", "relay"}
         assert_all_zero(payload["private"])
 
     @pytest.mark.asyncio

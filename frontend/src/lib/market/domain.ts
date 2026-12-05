@@ -154,6 +154,61 @@ export async function fetchPlateFundflow(plateId: string, days: number): Promise
   });
 }
 
+/** 同花顺概念热榜一项（前 20）。heat 为同花顺「热度」原值，衡量关注度；plateId 为对应的板块目录代码，对不上为 null */
+export type ThsPlateHotItem = {
+  code: string;
+  name: string;
+  rank: number;
+  heat: number;
+  change: number | null;
+  hotTag: string;
+  tag: string;
+  plateId: string | null;
+};
+
+export async function fetchThsPlateHot(): Promise<ThsPlateHotItem[]> {
+  return domainListGet<ThsPlateHotItem>('/market/ths-plate-hot');
+}
+
+/** 题材状态（后端 theme_heat 按 10 日涨停集中度水平与近 3 日方向判断） */
+export type PlateHeatState = '加强' | '新启动' | '持续' | '退潮' | '冷却';
+
+/** 板块题材热度：counts/concentration/states 与 dates 逐日对齐 */
+export type PlateHeatItem = {
+  plateId: string;
+  size: number;
+  counts: number[];
+  /** 涨停集中度：(涨停家数+1)/(按板块大小与当日全市场涨停率应有家数+1)，1 为随机水平 */
+  concentration: number[];
+  states: Array<PlateHeatState | null>;
+  state: PlateHeatState | null;
+  /** 10 日平均集中度 */
+  level: number | null;
+  /** 近 3 日平均集中度 */
+  recent: number | null;
+  /** 前 7 日平均集中度 */
+  prior: number | null;
+};
+
+export type PlateHeatData = {
+  date: string | null;
+  intraday: boolean;
+  dates: string[];
+  totals: number[];
+  items: PlateHeatItem[];
+};
+
+export async function fetchPlateHeat(plateIds: string[]): Promise<PlateHeatData> {
+  const data = await domainObjectGet<Partial<PlateHeatData>>('/market/plate-heat', { plateIds: plateIds.join(',') });
+  return {
+    date: data.date ?? null,
+    intraday: Boolean(data.intraday),
+    dates: data.dates ?? [],
+    totals: data.totals ?? [],
+    items: data.items ?? [],
+  };
+}
+
 export async function fetchTrendingPlates(): Promise<TrendingPlate[]> {
   return domainListGet('/market/trending');
 }

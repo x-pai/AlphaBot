@@ -128,8 +128,6 @@ export type TurnoverSnapshot = {
   emotion: IntradayEmotionSnapshot | null;
 };
 
-export type MarketTrendStage = '主升' | '发酵' | '分歧' | '震荡' | '退潮' | '冷却';
-
 export type MarketTrendFlow = 'in' | 'out';
 
 export type MarketTrendHighlightStock = {
@@ -151,7 +149,8 @@ export type MarketTrendTopic = {
   /** 池内涨停家数（涨停池/异动与板块交叉计数） */
   ztCount: number;
   ztRatio: number;
-  phase: MarketTrendStage;
+  /** 同花顺概念热榜（前 20）中对应的条目；不在榜上为 undefined */
+  thsHot?: { name: string; rank: number; heat: number; hotTag: string };
   highlightedStocks: MarketTrendHighlightStock[];
   /** 同题材被归并的板名（零请求名称粗筛），无归并时不出现 */
   relatedPlates?: string[];

@@ -28,7 +28,7 @@
   结构、展示参数、容量限制和公开名单，定义在
   [frontend/src/lib/market/strategy.ts](/Users/ben/Workspace/Git/x-pai.com/AlphaBot/frontend/src/lib/market/strategy.ts:1)
   的 `PUBLIC_STRATEGY`。前端各评分代码从 `getStrategy()` 读权重，
-  不允许硬编码（主线/接力首板/资金强度/反包均已接入）。
+  不允许硬编码（主线/接力首板/反包均已接入）。
 
 前端实际合并顺序：`PUBLIC_STRATEGY` < 后端 `/market/strategy` 返回的 `private`。
 private 未加载时，主线/反包/接力评分整体降级为空（snapshot 层守卫），public 参数始终可用。
@@ -39,7 +39,7 @@ private 未加载时，主线/反包/接力评分整体降级为空（snapshot �
 {
   "version": "defaults",          // 默认版本标记；
                                   // PUT /market/strategy 手动写入且未指定 version 时为 manual-YYYYmmddHHMMSS
-  "private": { ... }              // 四个私有节点：mainline / rebound / relay / flowStrength
+  "private": { ... }              // 三个私有节点：mainline / rebound / relay
 }
 ```
 
@@ -111,16 +111,6 @@ private 未加载时，主线/反包/接力评分整体降级为空（snapshot �
 | fundMid / fundMidYi | 封单 ≥ fundMidYi 亿的次档得分 |
 | lowZbc / lowZbcMax | 炸板次数 ≤ lowZbcMax 的"低炸板"加分 |
 
-### flowStrength —— 资金强度（`flowStrength.ts`）
-
-结果 = clamp(50 + amount分量×amount + ratio分量×ratio + bigOrder分量×bigOrder − defensive分量×defensive, 0, 100)，各分量先按对应 clamp 归一到 [0,1]。
-
-| 字段 | 含义 |
-|---|---|
-| amount | 成交额百分位分量的权重 |
-| ratio / ratioClamp | 主力净流入占比分量权重 / 归一分母（%） |
-| bigOrder / bigClamp | 超大单+大单净占比分量权重 / 归一分母（%） |
-| defensive / defClamp | 中单+小单净占比（防守盘）惩罚权重 / 归一分母（%） |
 
 ## 运维
 

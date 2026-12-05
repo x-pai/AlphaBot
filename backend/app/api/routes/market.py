@@ -13,6 +13,8 @@ from app.schemas.market import (
     LatestMarketContextData,
     PayoffData,
     PlateFundflowData,
+    PlateHeatData,
+    ThsPlateHotData,
     PlateIndexData,
     PlateMembersData,
     PlateUniverseData,
@@ -160,6 +162,17 @@ async def get_plate_fundflow(plateId: str = Query(...), days: int = Query(10, ge
         return api_response(data=await MarketDomainService.get_plate_fundflow(plateId, days))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/ths-plate-hot", response_model=ApiEnvelope[ThsPlateHotData])
+async def get_ths_plate_hot():
+    return api_response(data=await MarketDomainService.get_ths_plate_hot())
+
+
+@router.get("/plate-heat", response_model=ApiEnvelope[PlateHeatData])
+async def get_plate_heat(plateIds: str = Query("")):
+    ids = [item.strip() for item in plateIds.split(",") if item.strip()]
+    return api_response(data=await MarketDomainService.get_plate_heat(ids or None))
 
 
 @router.get("/plate-index", response_model=ApiEnvelope[PlateIndexData])

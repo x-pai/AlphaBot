@@ -8,6 +8,7 @@ import {
   loadStrong,
   loadTopicPools,
   loadTradingDays,
+  loadThsPlateHot,
   loadTrendingPlates,
   loadTurnover,
   stockConcepts,
@@ -410,9 +411,9 @@ async function loadDroppedCandidates(
 
 export async function loadTrendSnapshot(): Promise<MarketTrendSnapshot> {
   await ensurePrivateStrategy();
-  const [turnover, context] = await Promise.all([loadTurnover(), loadLatestMarketContext()]);
+  const [turnover, context, thsHot] = await Promise.all([loadTurnover(), loadLatestMarketContext(), loadThsPlateHot()]);
   const eventAddedCount = context.trendUniverse.filter((plate) => !context.baseUniverse.some((base) => base.code === plate.code)).length;
-  const trendData = buildSectorTrendData(context.latestDay, context.trendUniverse, context.latestZt, context.surge);
+  const trendData = buildSectorTrendData(context.latestDay, context.trendUniverse, context.latestZt, context.surge, thsHot);
   void recordTrendCandidates(context.latestDay, trendData.topics);
   const tradingDays = await loadTradingDays(FULL_EMOTION_DAYS);
   const priorDays = tradingDays.filter((day) => day !== context.latestDay).slice(-TREND_DROP_DAYS);
@@ -681,7 +682,7 @@ async function buildSnapshot(): Promise<MarketSnapshot> {
   snapshot.payoffLists.bigface = settledValue(bigFaceResult, []);
   snapshot.diagnostics.赚钱效应.facts = payoffFacts(snapshot.payoffLists, (await getMarketSourceInfo()).unavailable.includes('payoff_hot'));
 
-  const trendData = buildSectorTrendData(latestDay, trendUniverse, latestZt, surge);
+  const trendData = buildSectorTrendData(latestDay, trendUniverse, latestZt, surge, await loadThsPlateHot());
   const eventAddedCount = trendUniverse.filter((plate) => !plateUniverse.some((base) => base.code === plate.code)).length;
   snapshot.sectorTrend = {
     ...trendData,

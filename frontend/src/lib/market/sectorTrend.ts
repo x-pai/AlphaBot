@@ -1,8 +1,8 @@
-import type { MarketTrendPanelData, MarketTrendStage, MarketTrendTopic, MarketTrendStockTag } from './types';
-import { getPlateMemberCount, stockConcepts, type PlateFlow, type SurgeLimitStock, type TopicStock } from './api';
+import type { MarketTrendPanelData, MarketTrendTopic, MarketTrendStockTag } from './types';
+import { getPlateMemberCount, stockConcepts, type PlateFlow, type SurgeLimitStock, type ThsPlateHotItem, type TopicStock } from './api';
 import { isoDate, matchPlate, normalizeCode, normalizePlateName } from './format';
 import { getTrendPlateWeight, isTrendExcludedPlate } from './plateFilter';
-import { percentileRank } from './flowStrength';
+import { percentileRank } from './percentile';
 import { getStrategy } from './strategy';
 import { dedupeCandidatePlates, type PlateGroup } from './plateDedup';
 
@@ -36,23 +36,28 @@ function candidateRpsScore(input: {
   flowIntensityRank: number;
   breadthRank: number;
   ztRank: number;
+  heatScore: number;
 }): number {
   const { rps } = getStrategy().trend;
   const priceScore = input.changeRank;
   const flowScore = input.netFlowRank * rps.flowNetShare + input.flowIntensityRank * rps.flowIntensityShare;
   const breadthScore = input.breadthRank;
   const activityScore = input.ztRank;
-  return clampScore(flowScore * rps.flow + breadthScore * rps.breadth + priceScore * rps.price + activityScore * rps.activity);
+  return clampScore(
+    flowScore * rps.flow + breadthScore * rps.breadth + priceScore * rps.price + activityScore * rps.activity + input.heatScore * rps.heat
+  );
 }
 
-function inferPhase(score: number): MarketTrendStage {
-  const [main, ferment, diverge, swing, ebb] = getStrategy().trend.phase;
-  if (score >= main) return '主升';
-  if (score >= ferment) return '发酵';
-  if (score >= diverge) return '分歧';
-  if (score >= swing) return '震荡';
-  if (score >= ebb) return '退潮';
-  return '冷却';
+/** 组内任一板块在同花顺热榜上的最高名次条目（对应关系由后端给出） */
+function thsHotForGroup(members: PlateFlow[], thsHot: ThsPlateHotItem[]): ThsPlateHotItem | undefined {
+  const codes = new Set(members.map((plate) => plate.code));
+  return thsHot.filter((item) => item.plateId && codes.has(item.plateId)).sort((a, b) => a.rank - b.rank)[0];
+}
+
+/** 热度分：按热榜名次线性计分（第 1 名 100），不在榜上 0。不用候选内百分位，避免不在榜上的板块因并列拿到中间分 */
+function thsHeatScore(item: ThsPlateHotItem | undefined, listSize: number): number {
+  if (!item || listSize <= 0) return 0;
+  return clampScore(((listSize + 1 - item.rank) / listSize) * 100);
 }
 
 function stockInPlate(stock: TopicStock, plate: PlateFlow): boolean {
@@ -134,7 +139,8 @@ function toTopic(
   date: string,
   ztList: TopicStock[],
   surge: SurgeLimitStock[],
-  score: number
+  score: number,
+  thsHot?: ThsPlateHotItem
 ): MarketTrendTopic {
   const plate = group.representative;
   const size = Math.max(getPlateMemberCount(plate), 1);
@@ -153,7 +159,7 @@ function toTopic(
     breadth,
     ztCount,
     ztRatio,
-    phase: inferPhase(score),
+    thsHot: thsHot ? { name: thsHot.name, rank: thsHot.rank, heat: thsHot.heat, hotTag: thsHot.hotTag } : undefined,
     highlightedStocks: highlightedStocksForGroup(group.members, ztList),
     relatedPlates: group.related.length > 0 ? group.related : undefined,
   };
@@ -183,7 +189,8 @@ export function buildSectorTrendData(
   latestDay: string,
   plates: PlateFlow[],
   ztList: TopicStock[],
-  surge: SurgeLimitStock[] = []
+  surge: SurgeLimitStock[] = [],
+  thsHot: ThsPlateHotItem[] = []
 ): MarketTrendPanelData {
   const eligibleZtList = ztList.filter((stock) => !isDelistingRiskStock(stock.name));
   const eligibleSurge = surge.filter((stock) => !isDelistingRiskStock(stock.name));
@@ -203,6 +210,7 @@ export function buildSectorTrendData(
     return {
       group,
       plate,
+      hot: thsHotForGroup(group.members, thsHot),
       breadth,
       flowIntensity,
       ztCount: plate.ztCount ?? ztCountForPlate(plate, eligibleZtList, eligibleSurge),
@@ -222,6 +230,7 @@ export function buildSectorTrendData(
       flowIntensityRank: percentileRank(flowIntensityValues, item.flowIntensity),
       breadthRank: percentileRank(breadthValues, item.breadth),
       ztRank: percentileRank(ztCountValues, item.ztCount),
+      heatScore: thsHeatScore(item.hot, thsHot.length),
     });
     const score = clampScore(baseScore * getTrendPlateWeight(item.plate.name));
 
@@ -233,7 +242,8 @@ export function buildSectorTrendData(
       date,
       eligibleZtList,
       eligibleSurge,
-      score
+      score,
+      item.hot
     );
   });
 

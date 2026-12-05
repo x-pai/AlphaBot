@@ -57,6 +57,26 @@ class ThsMarketDataSource(MarketDataSourceBase):
                 return result
             page += 1
 
+    async def fetch_plate_hot(self) -> list[dict[str, Any]]:
+        """同花顺概念板块热榜（前 20）。heat 为同花顺「热度」原值（几千到几万），公式未公开；
+        从数据看衡量的是关注度（板块整体下跌时热度照样上万），不是资金或涨幅。"""
+        resp = await http_client().get(f"{DQ_BASE}/hot_list_data/out/hot_list/v1/plate", params={"type": "concept"})
+        resp.raise_for_status()
+        data = _ths_envelope(resp.json())
+        return [
+            {
+                "code": str(item.get("code") or ""),
+                "name": str(item.get("name") or ""),
+                "rank": int(num(item.get("order"))),
+                "heat": num(item.get("rate")),
+                "change": num(item.get("rise_and_fall")),
+                "hotTag": str(item.get("hot_tag") or ""),
+                "tag": str(item.get("tag") or ""),
+            }
+            for item in data.get("plate_list") or []
+            if isinstance(item, dict) and item.get("name")
+        ]
+
     async def fetch_turnover(self) -> dict[str, Any]:
         resp = await http_client().get(
             f"{DQ_BASE}/market_analysis_api/chart/v1/get_chart_data",

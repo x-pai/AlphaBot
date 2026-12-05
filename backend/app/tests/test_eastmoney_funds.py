@@ -160,3 +160,49 @@ def test_retry_after_accepts_seconds_http_date_and_default():
     assert funds._retry_after("45", now.timestamp()) == 45
     assert funds._retry_after(format_datetime(now + timedelta(seconds=80), usegmt=True), now.timestamp()) == 80
     assert funds._retry_after(None, now.timestamp()) == 600
+
+
+@pytest.mark.member_main_flow
+async def test_member_main_flow_batches_spaces_requests_and_caches(monkeypatch, shared_clock):
+    clock, _ = shared_clock
+    calls = []
+
+    async def upstream(request):
+        secids = request.url.params["secids"].split(",")
+        calls.append((len(secids), clock.now))
+        return httpx.Response(200, json={"data": {"diff": [
+            {"f12": secid.split(".")[1], "f62": 1.5e8} for secid in secids
+        ] + ["bad-row"]}})
+
+    symbols = [f"sh6{i:05d}" for i in range(250)]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as http:
+        monkeypatch.setattr(funds, "http_client", lambda: http)
+        client = funds.EastmoneyFundsClient()
+        values = await client.stock_main_flow("members:ptA:20261204", symbols, final=False)
+        assert len(values) == 250 and values["600000"] == 1.5e8
+        assert [size for size, _ in calls] == [200, 50]  # 分批，每批 ≤200 只
+        assert calls[1][1] - calls[0][1] >= 1  # 批与批之间也遵守 1 秒间隔
+        assert await client.stock_main_flow("members:ptA:20261204", symbols, final=False) == values
+        assert len(calls) == 2  # 5 分钟内复用缓存
+
+
+@pytest.mark.member_main_flow
+async def test_member_main_flow_respects_cooldown_and_keeps_last_data(monkeypatch, shared_clock):
+    clock, _ = shared_clock
+    status = {"code": 200}
+
+    async def upstream(request):
+        if status["code"] == 429:
+            return httpx.Response(429, headers={"Retry-After": "600"})
+        return httpx.Response(200, json={"data": {"diff": [{"f12": "600000", "f62": -2e7}]}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as http:
+        monkeypatch.setattr(funds, "http_client", lambda: http)
+        client = funds.EastmoneyFundsClient()
+        assert await client.stock_main_flow("members:ptA:d", ["sh600000"], final=False) == {"600000": -2e7}
+        clock.now += funds.FRESH_SECONDS + 1
+        status["code"] = 429
+        # 限流：返回旧数据，并让所有资金请求进入冷却
+        assert await client.stock_main_flow("members:ptA:d", ["sh600000"], final=False) == {"600000": -2e7}
+        with pytest.raises(funds.EastmoneyFundsUnavailable):
+            await client.stock_main_flow("members:ptB:d", ["sh600001"], final=False)

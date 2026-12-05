@@ -176,6 +176,46 @@ class PlateFundflowData(MarketDataHealth):
     items: list[PlateFundflowItem] = Field(default_factory=list)
 
 
+class ThsPlateHotItem(BaseModel):
+    """同花顺概念热榜一项；plateId 为对应的板块目录代码，对不上时为 null。"""
+
+    code: str
+    name: str
+    rank: int
+    heat: float
+    change: float | None = None
+    hotTag: str = ""
+    tag: str = ""
+    plateId: str | None = None
+
+
+class ThsPlateHotData(BaseModel):
+    date: str | None = None
+    items: list[ThsPlateHotItem] = Field(default_factory=list)
+
+
+class PlateHeatItem(BaseModel):
+    """板块题材热度：逐日涨停家数与集中度（与 dates 对齐），以及按 10 日集中度判断的状态。"""
+
+    plateId: str
+    size: int
+    counts: list[int]
+    concentration: list[float]
+    states: list[str | None]
+    state: str | None = None
+    level: float | None = None
+    recent: float | None = None
+    prior: float | None = None
+
+
+class PlateHeatData(BaseModel):
+    date: str | None = None
+    intraday: bool = False
+    dates: list[str] = Field(default_factory=list)
+    totals: list[int] = Field(default_factory=list)
+    items: list[PlateHeatItem] = Field(default_factory=list)
+
+
 class TrendingPlateItem(BaseModel):
     plateId: str | None = None
     name: str | None = None

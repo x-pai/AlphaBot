@@ -15,7 +15,7 @@
  * 全部参数见 strategy.ts 的 mainline 节点。
  */
 import { getPlateMemberCount, stockConcepts, type PlateFlow, type TopicStock, type TrendingPlate } from './api';
-import { percentileRank } from './flowStrength';
+import { percentileRank } from './percentile';
 import { formatPlateFlow, matchPlate, normalizeCode, normalizePlateName } from './format';
 import { getStrategy } from './strategy';
 import type { MarketMainlineLane, MarketMainlineStock } from './types';

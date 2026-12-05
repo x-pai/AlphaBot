@@ -10,7 +10,7 @@
  * - private 未加载（后端不可达且无 last-known-good）时，主线/反包评分不可用，
  *   调用方（snapshot 层）负责以空数据降级；public 参数始终可用。
  *
- * 联动参数必须在同一节点（如 flowStrength 权重与 trend 分区阈值各自成组），
+ * 联动参数必须在同一节点（如 mainline 权重与其阈值成组），
  * 避免两处写死导致漂移。
  */
 
@@ -119,17 +119,7 @@ export type StrategyConfig = {
       lowZbcMax: number;
     };
   };
-  /** 资金强度（flowStrength，趋势轨迹时序） */
-  flowStrength: {
-    amount: number;
-    ratio: number;
-    bigOrder: number;
-    defensive: number;
-    ratioClamp: number;
-    bigClamp: number;
-    defClamp: number;
-  };
-  /** 趋势候选与分区/脉冲（sectorTrend + 轨迹组件） */
+  /** 趋势候选（sectorTrend） */
   trend: {
     candidateLimit: number;
     slicePerSide: number;
@@ -139,13 +129,11 @@ export type StrategyConfig = {
       breadth: number;
       price: number;
       activity: number;
+      /** 同花顺概念热度（关注度）：按热榜名次计分，不在前 20 计 0 */
+      heat: number;
       flowNetShare: number;
       flowIntensityShare: number;
     };
-    /** inferPhase 分档：主升/发酵/分歧/震荡/退潮 下限 */
-    phase: [number, number, number, number, number];
-    zones: { main: number; strong: number; watch: number };
-    pulseDelta3d: number;
   };
   /** 板块宇宙过滤（plateFilter） */
   plateFilter: {
@@ -191,16 +179,15 @@ export const PUBLIC_STRATEGY: StrategyOverrides = {
     slicePerSide: 10,
     dropDays: 5,
     rps: {
-      flow: 0.35,
-      breadth: 0.3,
-      price: 0.2,
+      // 加入同花顺热度后按比例下调其余各项，合计仍为 1；未经回测校准
+      flow: 0.3,
+      breadth: 0.25,
+      price: 0.15,
       activity: 0.15,
+      heat: 0.15,
       flowNetShare: 0.65,
       flowIntensityShare: 0.35,
     },
-    phase: [84, 72, 58, 35, 20],
-    zones: { main: 80, strong: 55, watch: 25 },
-    pulseDelta3d: 30,
   },
   // 板块过滤规则的唯一真相源在后端（backend/app/core/market_filter.json），经 /market/source-info 下发；
   // 后端已在接口出口过滤，这里只是 source-info 加载前的空默认值。
@@ -214,7 +201,7 @@ export const PUBLIC_STRATEGY: StrategyOverrides = {
 };
 
 /** private 段节点（校准器拟合对象：各评分 weights），唯一一份在后端 */
-const PRIVATE_NODE_KEYS = ['mainline', 'rebound', 'relay', 'flowStrength'] as const;
+const PRIVATE_NODE_KEYS = ['mainline', 'rebound', 'relay'] as const;
 
 const IDB_LAST_GOOD_KEY = 'market:strategy:private-v1';
 

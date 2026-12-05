@@ -5,6 +5,7 @@ import collections
 import hashlib
 import json
 import logging
+import re
 import time
 from datetime import datetime
 from typing import Any
@@ -17,8 +18,9 @@ from app.core.config import settings
 from app.services import market_cache
 from app.services.market_data_sources import MarketDataSourceFactory
 from app.services.market_data_sources.tencent import rank_plates_by_density
+from app.services.market_data_sources.eastmoney_funds import eastmoney_funds
 from app.services.market_filter import market_filter
-from app.services import theme_activity
+from app.services import theme_activity, theme_heat
 from app.services.market_data_sources.base import MarketPoolHistoryUnavailable, equity_symbol, merge_plate_fundflow
 from app.services.market_strategy_service import MarketStrategyService
 from app.services.trading_calendar_service import TradingCalendarService
@@ -38,6 +40,10 @@ class MarketDomainService:
     PLATE_INDEX_INTRADAY_TTL_SECONDS = 5 * 60
     TRENDING_TTL_SECONDS = 15 * 60
     TRENDING_LIMIT = 10
+    PLATE_HEAT_DAYS = 10
+    PLATE_HEAT_INTRADAY_TTL_SECONDS = 2 * 60
+    PLATE_HEAT_CLOSED_TTL_SECONDS = 24 * 60 * 60
+    THS_PLATE_HOT_TTL_SECONDS = 5 * 60
     PAYOFF_SHORT_TTL_SECONDS = 2 * 60
     PAYOFF_DRAWDOWN_HISTORY_TTL_SECONDS = 7 * 24 * 60 * 60
     TURNOVER_TTL_SECONDS = 15
@@ -688,7 +694,33 @@ class MarketDomainService:
             fetch=lambda: source.fetch_members(plate_id),
             freshness_key=f"{source_name}:members:{plate_id}",
         )
-        return {**result, "items": [item for item in result.get("items") or [] if market_filter().keep_stock(item)]}
+        items = [item for item in result.get("items") or [] if market_filter().keep_stock(item)]
+        if any(item.get("netFlow") is None for item in items):
+            items = await cls._attach_member_main_flow(plate_id, trade_day, items)
+        return {**result, "items": items}
+
+    @classmethod
+    async def _attach_member_main_flow(cls, plate_id: str, trade_day: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """成分股来源不带个股主力资金时（腾讯），用东方财富批量接口补当日主力净流入（亿元）。
+
+        只在打开板块详情时随成分股请求触发；东财请求走 eastmoney_funds 的共享限频（≥1 秒间隔、429 冷却），
+        同一板块盘中 5 分钟内只取一次，收盘后取到即不再刷新。失败时保留 null，不影响成分股本身。
+        """
+        symbols = [symbol for item in items if (symbol := equity_symbol(str(item.get("code") or "")))]
+        if not symbols:
+            return items
+        try:
+            flows = await eastmoney_funds.stock_main_flow(
+                f"members:{plate_id}:{trade_day}", symbols, final=await cls._is_closed_window(),
+            )
+        except Exception as exc:
+            logger.warning("market.member_main_flow unavailable plate=%s error=%s", plate_id, exc)
+            return items
+        return [
+            {**item, "netFlow": flows[code] / 1e8}
+            if item.get("netFlow") is None and (code := str(item.get("code") or "")) in flows else item
+            for item in items
+        ]
 
     @classmethod
     async def get_plate_fundflow(cls, plate_id: str, days: int) -> dict[str, Any]:
@@ -731,6 +763,128 @@ class MarketDomainService:
             fetch=fetch,
             freshness_key=f"{source_name}:plate_fundflow:{plate_id}:{safe_days}",
         )
+
+    @classmethod
+    async def get_plate_heat(cls, plate_ids: list[str] | None = None) -> dict[str, Any]:
+        """各板块近 PLATE_HEAT_DAYS 个交易日的涨停家数、集中度与题材状态（见 theme_heat）。
+
+        每个交易日的状态都用它之前 LEVEL_DAYS 天的集中度计算，所以要取 PLATE_HEAT_DAYS + LEVEL_DAYS - 1 天的涨停数据。
+        当日尚无涨停（开盘前）时不计入当日，避免把空数据当成全市场冷却。
+        """
+        source_name, source = MarketDataSourceFactory.resolve("universe")
+        empty = {"date": None, "intraday": False, "dates": [], "totals": [], "items": []}
+        if not getattr(source, "supports_pool_concepts", False):
+            return empty
+        latest = await cls.latest_trading_day()
+        closed = await cls._is_closed_window()
+
+        async def compute() -> dict[str, Any]:
+            end = datetime.strptime(latest, "%Y%m%d").date()
+            span = cls.PLATE_HEAT_DAYS + theme_heat.LEVEL_DAYS - 1
+            days = [d.strftime("%Y%m%d") for d in await TradingCalendarService.recent_trading_days(span, end)]
+            gate = asyncio.Semaphore(3)
+
+            async def counts_of(day: str) -> dict[str, Any]:
+                async with gate:
+                    return await theme_heat.plate_limit_up_counts(
+                        day, source_name, source, latest=day == latest and not closed,
+                    )
+
+            per_day = await asyncio.gather(*(counts_of(day) for day in days))
+            if per_day and per_day[-1]["total"] == 0:
+                days, per_day = days[:-1], per_day[:-1]
+            sizes = await source.board_sizes()
+            shown = days[-cls.PLATE_HEAT_DAYS:]
+            items = []
+            for code, size in sizes.items():
+                counts = [day["counts"].get(code, 0) for day in per_day]
+                if not any(counts):
+                    continue
+                series = [theme_heat.concentration(n, size, day["total"]) for n, day in zip(counts, per_day)]
+                states = [
+                    (theme_heat.classify(series[: index + 1]) or {}).get("state")
+                    for index in range(len(series) - len(shown), len(series))
+                ]
+                latest_state = theme_heat.classify(series) or {}
+                items.append({
+                    "plateId": code,
+                    "size": size,
+                    "counts": counts[-len(shown):],
+                    "concentration": [round(value, 3) for value in series[-len(shown):]],
+                    "states": states,
+                    "state": latest_state.get("state"),
+                    "level": round(latest_state["level"], 3) if latest_state else None,
+                    "recent": round(latest_state["recent"], 3) if latest_state else None,
+                    "prior": round(latest_state["prior"], 3) if latest_state else None,
+                })
+            return {
+                "date": shown[-1] if shown else None,
+                "intraday": bool(shown) and shown[-1] == latest and not closed,
+                "dates": shown,
+                "totals": [day["total"] for day in per_day][-len(shown):],
+                "items": items,
+            }
+
+        try:
+            payload = await market_cache.cached_call(
+                market_cache.source_key("plate_heat", source_name, f"market:plate-heat:v1:{latest}:{int(closed)}"),
+                cls.PLATE_HEAT_CLOSED_TTL_SECONDS if closed else cls.PLATE_HEAT_INTRADAY_TTL_SECONDS,
+                compute,
+            )
+        except Exception as exc:  # 同花顺或个股板块不可用：趋势视角显示无数据，不影响其他面板
+            logger.warning("market.plate_heat failed day=%s error=%s", latest, exc)
+            return empty
+        if plate_ids:
+            wanted = set(plate_ids)
+            payload = {**payload, "items": [item for item in payload["items"] if item["plateId"] in wanted]}
+        return payload
+
+    @classmethod
+    async def get_ths_plate_hot(cls) -> dict[str, Any]:
+        """同花顺概念热榜（前 20），并对应到板块目录（腾讯概念）。
+
+        对应顺序：同名（忽略括号注释、斜杠与「概念」后缀）→ 两边名称里括号或斜杠分出的别名
+        （如「共封装光学(CPO)」与「共封装光模块(CPO）」都是 CPO，「东数西算(算力)」与「东数西算/算力」）
+        → 第二层活跃度按涨停股成分覆盖率学到的关联（如「量子科技」→ 量子通信）。都对不上时 plateId 为 null，不猜。
+        """
+        trade_day = await cls._cache_trade_day()
+        try:
+            hot = await market_cache.cached_call(
+                market_cache.source_key("ths_plate_hot", "ths", f"market:ths-plate-hot:{trade_day}"),
+                cls.THS_PLATE_HOT_TTL_SECONDS,
+                theme_activity.ths_source().fetch_plate_hot,
+            )
+        except Exception as exc:  # 热度只是打分的一项，失败时该项按缺失处理
+            logger.warning("market.ths_plate_hot failed error=%s", exc)
+            return {"date": trade_day, "items": []}
+        source_name, source = MarketDataSourceFactory.resolve("universe")
+        code_by_name: dict[str, str] = {}
+        code_by_key: dict[str, str] = {}
+
+        def aliases(name: str) -> list[str]:
+            parts = re.findall(r"[（(]([^）)]+)[）)]", name) + re.sub(r"[（(][^）)]*[）)]", "", name).split("/")
+            return [key for part in parts if len(key := theme_activity.theme_key(part)) >= 2]
+
+        try:
+            boards = await source.fetch_universe()
+            for board in boards:
+                code_by_name[board["name"]] = board["code"]
+                code_by_key.setdefault(theme_activity.theme_key(board["name"]), board["code"])
+            for board in boards:  # 别名优先级低于完整名称
+                for key in aliases(board["name"]):
+                    code_by_key.setdefault(key, board["code"])
+        except Exception as exc:
+            logger.warning("market.ths_plate_hot universe failed error=%s", exc)
+        activity = await cls._theme_activity()
+
+        def plate_of(name: str) -> str | None:
+            for key in [theme_activity.theme_key(name), *aliases(name)]:
+                if key and key in code_by_key:
+                    return code_by_key[key]
+            linked = activity.board_for(name) if activity is not None else None
+            return code_by_name.get(linked) if linked else None
+
+        return {"date": trade_day, "items": [{**item, "plateId": plate_of(item["name"])} for item in hot]}
 
     @classmethod
     async def get_plate_index(cls, plate_id: str, count: int) -> dict[str, Any]:

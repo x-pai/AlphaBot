@@ -46,6 +46,10 @@ _SUFFIX = re.compile(r"(概念股|概念|板块|产业|行业)$")
 _CJK = re.compile(r"[一-鿿]")
 
 
+def ths_source() -> ThsMarketDataSource:
+    return _ths
+
+
 def theme_key(name: str) -> str:
     """题材名比较键：去括号注释、引号、斜杠与「概念/板块」等后缀。"""
     text = unicodedata.normalize("NFKC", name or "")

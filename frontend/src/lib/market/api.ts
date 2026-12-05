@@ -5,6 +5,8 @@ import {
   fetchPayoffList,
   fetchLatestMarketContext,
   fetchPlateFundflow,
+  fetchPlateHeat,
+  fetchThsPlateHot,
   fetchPlateIndexHistory,
   fetchPlateMembers,
   fetchPoolsBatch,
@@ -15,7 +17,10 @@ import {
   fetchUniverseDomain,
   FUNDFLOW_MAX_DAYS,
   type PlateFundflowPoint,
+  type PlateHeatData,
+  type ThsPlateHotItem,
 } from './domain';
+export type { PlateHeatData, PlateHeatItem, PlateHeatState, ThsPlateHotItem } from './domain';
 import type {
   IntradayEmotionSnapshot,
   MarketPayoffItem,
@@ -466,6 +471,40 @@ export async function loadPlateFlowHistory(code: string, limit = 10): Promise<Pl
   } catch (error) {
     console.warn('[market] loadPlateFlowHistory failed', { code, error });
     return [];
+  }
+}
+
+/** 同花顺概念热榜（前 20，已对应到板块目录）。盘中 5 分钟，收盘后长缓存；失败时返回空，该项按缺失计分。 */
+export async function loadThsPlateHot(): Promise<ThsPlateHotItem[]> {
+  try {
+    const { anchor, closed } = await latestTradeDayAnchor();
+    return await cached<ThsPlateHotItem[]>(
+      buildMarketCacheKey('loadThsPlateHot', { anchor }),
+      closed ? TTL.hours(48) : TTL.minutes(5),
+      false,
+      async () => await fetchThsPlateHot(),
+    );
+  } catch (error) {
+    console.warn('[market] loadThsPlateHot failed', error);
+    return [];
+  }
+}
+
+/** 候选板块的题材热度（涨停集中度与状态）。盘中 2 分钟，收盘后长缓存到下一交易日。 */
+export async function loadPlateHeat(plateIds: string[]): Promise<PlateHeatData | null> {
+  if (plateIds.length === 0) return null;
+  try {
+    const { anchor, closed } = await latestTradeDayAnchor();
+    const ids = [...plateIds].sort();
+    return await cached<PlateHeatData>(
+      buildMarketCacheKey('loadPlateHeat', { anchor, ids: ids.join(',') }),
+      closed ? TTL.hours(48) : TTL.minutes(2),
+      false,
+      async () => await fetchPlateHeat(ids),
+    );
+  } catch (error) {
+    console.warn('[market] loadPlateHeat failed', error);
+    return null;
   }
 }
 

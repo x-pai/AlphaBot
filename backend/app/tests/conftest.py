@@ -152,3 +152,17 @@ def no_background_theme_activity(request, monkeypatch):
         return None
 
     monkeypatch.setattr(theme_activity, "get_activity", disabled)
+
+
+# ---------- 东方财富个股主力资金（成分股补充） ----------
+@pytest.fixture(autouse=True)
+def no_member_main_flow(request, monkeypatch):
+    """成分股缺主力资金时会调用东财批量接口；除 eastmoney_funds 自身测试外一律视为不可用，测试不依赖外网。"""
+    if request.node.get_closest_marker("member_main_flow"):
+        return
+    from app.services.market_data_sources.eastmoney_funds import EastmoneyFundsUnavailable, eastmoney_funds
+
+    async def unavailable(*_args, **_kwargs):
+        raise EastmoneyFundsUnavailable("tests: member main flow disabled")
+
+    monkeypatch.setattr(eastmoney_funds, "stock_main_flow", unavailable)
