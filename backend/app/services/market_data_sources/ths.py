@@ -16,8 +16,46 @@ def _ths_envelope(payload: dict[str, Any]) -> dict[str, Any]:
     return payload.get("data") or {}
 
 
+LIMIT_UP_POOL_PATH = "/dataapi/limit_up/limit_up_pool"
+LIMIT_UP_POOL_REFERER = "https://data.10jqka.com.cn/datacenterph/limitup/limtupInfo.html"
+LIMIT_UP_POOL_FIELDS = "199112,10,9001,330323,330324,330325,9002,330329,133971,133970,1968584,3475914,9003,9004"
+LIMIT_UP_POOL_PAGE_SIZE = 200
+
+
 class ThsMarketDataSource(MarketDataSourceBase):
     SUPPORTED_DATASETS = frozenset({"turnover", "payoff_hot", "payoff_drawdown"})
+
+    async def fetch_limit_up_reasons(self, date_compact: str) -> list[dict[str, Any]]:
+        """同花顺涨停池的编辑标注涨停原因（如「人形机器人+行星滚柱丝杠」），按日期回溯。
+
+        返回 [{code, name, reasons: [原因词…]}]，原因词保持同花顺给出的先后顺序（越靠前越主要）。
+        """
+        result: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            resp = await http_client().get(
+                f"{DATA_BASE}{LIMIT_UP_POOL_PATH}",
+                params={
+                    "page": page, "limit": LIMIT_UP_POOL_PAGE_SIZE, "field": LIMIT_UP_POOL_FIELDS,
+                    "filter": "HS,GEM2STAR", "order_field": "330324", "order_type": "0", "date": date_compact,
+                },
+                headers={"Referer": LIMIT_UP_POOL_REFERER},
+            )
+            resp.raise_for_status()
+            data = _ths_envelope(resp.json())
+            info = data.get("info") if isinstance(data, dict) else None
+            if not isinstance(info, list):
+                raise RuntimeError("ths limit_up_pool info missing")
+            for item in info:
+                code = str(item.get("code") or "") if isinstance(item, dict) else ""
+                if len(code) != 6 or not code.isdigit():
+                    continue
+                reasons = [part.strip() for part in str(item.get("reason_type") or "").split("+") if part.strip()]
+                result.append({"code": code, "name": str(item.get("name") or ""), "reasons": reasons})
+            total = int(num((data.get("page") or {}).get("total")))
+            if not info or page * LIMIT_UP_POOL_PAGE_SIZE >= total:
+                return result
+            page += 1
 
     async def fetch_turnover(self) -> dict[str, Any]:
         resp = await http_client().get(

@@ -54,6 +54,7 @@ test('degraded loader results are neither kept in memory nor persisted', async (
     './dataStatus': state,
     '../api': { api: { get: async () => ({ data: { data: { source: 'tencent', cacheNamespace: 'test', unavailable: [] } } }) } },
     '../indexedDBCache': { indexedDBCache: { get: async () => null, set: async () => { writes += 1; } } },
+    './plateFilterConfig': { setServerPlateFilter: () => {} },
   });
   const originalWindow = global.window;
   global.window = {};

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import hashlib
 import json
 import logging
@@ -15,7 +16,10 @@ from app.core.config import settings
 
 from app.services import market_cache
 from app.services.market_data_sources import MarketDataSourceFactory
-from app.services.market_data_sources.base import MarketPoolHistoryUnavailable, merge_plate_fundflow
+from app.services.market_data_sources.tencent import rank_plates_by_density
+from app.services.market_filter import market_filter
+from app.services import theme_activity
+from app.services.market_data_sources.base import MarketPoolHistoryUnavailable, equity_symbol, merge_plate_fundflow
 from app.services.market_strategy_service import MarketStrategyService
 from app.services.trading_calendar_service import TradingCalendarService
 
@@ -28,9 +32,12 @@ class MarketDomainService:
     FUNDFLOW_INTRADAY_TTL_SECONDS = 3 * 60
     PLATE_FUNDFLOW_MAX_DAYS = 10
     PLATE_FUNDFLOW_TODAY_TTL_SECONDS = 3 * 60  # 拆分来源只刷新当日，单次一个上游请求
+    # 股票池概念：个股所属板块很少变化，按股票缓存；排好的概念表按（池子, 日期, 股票集合）缓存
+    POOL_CONCEPTS_TTL_SECONDS = 2 * 24 * 60 * 60
     MEMBERS_INTRADAY_TTL_SECONDS = 2 * 60
     PLATE_INDEX_INTRADAY_TTL_SECONDS = 5 * 60
     TRENDING_TTL_SECONDS = 15 * 60
+    TRENDING_LIMIT = 10
     PAYOFF_SHORT_TTL_SECONDS = 2 * 60
     PAYOFF_DRAWDOWN_HISTORY_TTL_SECONDS = 7 * 24 * 60 * 60
     TURNOVER_TTL_SECONDS = 15
@@ -356,7 +363,93 @@ class MarketDomainService:
             dataset=f"pool_{kind}", source_name=source_name, cache_key=key,
             trade_day=day, fetch=load,
         )
+        if result.get("items"):
+            items = [item for item in result["items"] if market_filter().keep_stock(item)]
+            result["items"] = await cls._attach_pool_concepts(kind, day, items, source_name) if items else []
         return {"date": day, **result}
+
+    @classmethod
+    async def _theme_activity(cls) -> "theme_activity.ThemeActivity | None":
+        universe_source, source = MarketDataSourceFactory.resolve("universe")
+        if not getattr(source, "supports_pool_concepts", False):
+            return None
+        try:
+            return await theme_activity.get_activity(await cls._cache_trade_day(), universe_source, source)
+        except Exception as exc:  # 活跃度只是过滤增强
+            logger.warning("market.theme_activity unavailable error=%s", exc)
+            return None
+
+    @classmethod
+    async def _attach_pool_concepts(
+        cls, kind: str, day: str, items: list[dict[str, Any]], pools_source: str,
+    ) -> list[dict[str, Any]]:
+        """用板块目录来源的概念替换股票池自带的题材（东财只有行业），原行业保留在 reason。
+
+        概念按当日池内密度排序（炸板、跌停池并上当日涨停池作参照）；某股票没有相关概念时
+        保留原 concepts。补充失败不影响股票池本身。
+        """
+        universe_source, source = MarketDataSourceFactory.resolve("universe")
+        if not getattr(source, "supports_pool_concepts", False):
+            return items
+        codes = [str(item.get("code") or "") for item in items]
+        reference = set(codes)
+        if kind != "zt":
+            zt_payload = await market_cache.get_json(
+                market_cache.source_key("pools", pools_source, market_cache.pool_key("zt", day))
+            )
+            reference |= {
+                str(item.get("code") or "") for item in cls._trade_day_items_from_payload(zt_payload) or []
+                if isinstance(item, dict) and market_filter().keep_stock(item)
+            }
+        symbols = {code: symbol for code in reference if (symbol := equity_symbol(code))}
+        if not symbols:
+            return items
+
+        async def rank() -> dict[str, list[str]]:
+            plates = await asyncio.gather(*(
+                theme_activity.stock_plates(universe_source, source, symbol) for symbol in symbols.values()
+            ))
+            ranked = rank_plates_by_density(dict(zip(symbols.values(), plates)), await source.board_sizes())
+            return {code: ranked[symbol] for code, symbol in symbols.items() if code in codes and ranked[symbol]}
+
+        try:
+            concepts = await market_cache.cached_call(
+                market_cache.source_key(
+                    "pool_concepts", universe_source, market_cache.pool_concepts_key(kind, day, list(reference)),
+                ),
+                cls.POOL_CONCEPTS_TTL_SECONDS,
+                rank,
+            )
+        except Exception as exc:  # 概念只是标签增强，失败时保留原题材
+            logger.warning("market.pool_concepts failed kind=%s day=%s error=%s", kind, day, exc)
+            return items
+        activity = await cls._theme_activity()
+        reason_labels: dict[str, list[str]] = {}
+        if activity is not None:
+            try:
+                reasons = await theme_activity.limit_up_reasons(day, latest=day == await cls.latest_trading_day())
+                same_day = collections.Counter(token for stock in reasons or [] for token in set(stock.get("reasons") or []))
+                reason_labels = {
+                    stock["code"]: labels for stock in reasons or []
+                    if (labels := activity.labels(stock.get("reasons") or [], same_day))
+                }
+            except Exception as exc:  # 同花顺不可用时回落密度排序的概念
+                logger.warning("market.pool_reasons failed day=%s error=%s", day, exc)
+
+        def labels_of(code: str) -> list[str]:
+            # 同花顺原因在前，不足时用按池内密度排序的活跃概念补齐（前端取前 3）
+            density = [
+                name for name in market_filter().relevant_plates(concepts.get(code) or [])
+                if activity is None or name in activity.active_names
+            ]
+            labels = list(reason_labels.get(code, []))
+            return labels + [name for name in density if name not in labels]
+
+        enriched = []
+        for item in items:
+            labels = labels_of(str(item.get("code") or ""))
+            enriched.append({**item, "concepts": labels} if labels else item)
+        return enriched
 
     @classmethod
     async def get_pools_batch(cls, dates: list[str], kinds: list[str] | None = None) -> dict[str, Any]:
@@ -419,6 +512,12 @@ class MarketDomainService:
             dataset="universe", source_name=source_name, cache_key=key,
             trade_day=trade_day, fetch=load,
         )
+        activity = await cls._theme_activity()
+        result["items"] = [
+            item for item in result.get("items") or []
+            if not market_filter().is_excluded_plate(str(item.get("name") or ""))
+            and (activity is None or item.get("code") in activity.active_codes)
+        ]
         return {"date": trade_day, **result}
 
     @classmethod
@@ -435,6 +534,15 @@ class MarketDomainService:
             dataset="surge", source_name=source_name, cache_key=key,
             trade_day=trade_day, fetch=load,
         )
+        activity = await cls._theme_activity()
+        result["items"] = [
+            {**item, "plates": [
+                name for name in market_filter().relevant_plates(item["plates"])
+                if activity is None or name in activity.active_names
+            ]}
+            if isinstance(item, dict) and isinstance(item.get("plates"), list) else item
+            for item in result.get("items") or [] if market_filter().keep_stock(item)
+        ]
         return {"date": trade_day, **result}
 
     @classmethod
@@ -558,14 +666,20 @@ class MarketDomainService:
             fetch=source.fetch_trending,
             freshness_key=f"{source_name}:trending",
         )
-        return {**result, "items": cls._normalize_trending_items(result["items"])}
+        activity = await cls._theme_activity()
+        items = [
+            item for item in cls._normalize_trending_items(result["items"])
+            if not market_filter().is_excluded_plate(str(item.get("name") or ""))
+            and (activity is None or item.get("plateId") in activity.active_codes or item.get("name") in activity.active_names)
+        ][:cls.TRENDING_LIMIT]  # 来源多给候选，先过滤再取前 N
+        return {**result, "items": items}
 
     @classmethod
     async def get_plate_members(cls, plate_id: str) -> dict[str, Any]:
         source_name, source = MarketDataSourceFactory.resolve("members")
         trade_day = await cls._cache_trade_day()
         cache_key = market_cache.source_key("members", source_name, market_cache.members_key(plate_id, trade_day))
-        return await cls._cached_dataset(
+        result = await cls._cached_dataset(
             dataset="members", source_name=source_name,
             cache_key=cache_key,
             trade_day=trade_day,
@@ -574,6 +688,7 @@ class MarketDomainService:
             fetch=lambda: source.fetch_members(plate_id),
             freshness_key=f"{source_name}:members:{plate_id}",
         )
+        return {**result, "items": [item for item in result.get("items") or [] if market_filter().keep_stock(item)]}
 
     @classmethod
     async def get_plate_fundflow(cls, plate_id: str, days: int) -> dict[str, Any]:
@@ -673,7 +788,7 @@ class MarketDomainService:
                 fetch=lambda: source.fetch_payoff(kind, normalized_date),
                 freshness_key=f"{source_name}:payoff:{kind}",
             )
-        return {"items": items}
+        return {"items": [item for item in items or [] if market_filter().keep_stock(item)]}
 
     @classmethod
     async def get_turnover(cls) -> dict[str, Any]:

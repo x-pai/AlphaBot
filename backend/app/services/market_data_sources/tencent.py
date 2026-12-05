@@ -13,6 +13,7 @@ from app.services.market_data_sources.base import (
     MarketDataSourceBase, MarketUpstreamUnavailable, equity_symbol, finite_number, http_client,
     merge_plate_fundflow,
 )
+from app.services.market_filter import market_filter
 
 
 PROXY = "https://proxy.finance.qq.com"
@@ -26,7 +27,8 @@ MIN_BOARD_MEMBERS = 10
 
 # 异动池：全市场涨幅 ≥ 该值的股票（与反包策略 nearSealPct 一致，涵盖全部涨停）
 SURGE_MIN_CHANGE = 7.0
-# 板块相关性：只保留至少有这么多只异动股的板块，按密度（异动股数 / 成分股数）排序
+# 板块相关性（异动池、股票池共用）：只保留在参照股票集合中至少命中这么多只的板块，
+# 按密度（命中数 / 成分股数）排序，让当日真正活跃的题材排在覆盖面大的泛板块前面
 SURGE_MIN_BOARD_HITS = 2
 # 后端不持有前端的板块排除名单：多给一些按相关性排好的板块，前端过滤后取前 3
 SURGE_MAX_PLATES = 12
@@ -36,13 +38,37 @@ STOCK_PLATES_TTL_SECONDS = 6 * 60 * 60
 STOCK_PLATES_CONCURRENCY = 5
 
 # 趋势板块（规则计算，非编辑推荐）：20 日、5 日均上涨且 5 日主力净流入为正，按 20 日涨幅取前 N
-TRENDING_LIMIT = 10
+# 多给候选：服务层先按排除名单与活跃度过滤，再取前 10
+TRENDING_CANDIDATES = 60
 
 
 def _member_count(row: dict) -> int | None:
     """板块目录 zgb = 上涨家数/成分股数；无法解析时返回 None（不据此剔除）。"""
     breadth = re.fullmatch(r"(\d+)/(\d+)", str(row.get("zgb", "")))
     return int(breadth[2]) if breadth else None
+
+
+def rank_plates_by_density(
+    plates_by_symbol: dict[str, list], sizes: dict[str, int],
+) -> dict[str, list[str]]:
+    """按参照集合（plates_by_symbol 的全部股票）计算板块密度，返回每只股票按相关性排好的板块名。
+
+    只计入板块目录中的板块（sizes），命中少于 SURGE_MIN_BOARD_HITS 的板块不算相关。
+    plates 元素为 (板块代码, 板块名)，经 JSON 缓存后可能是 list，这里统一转成 tuple。
+    """
+    in_directory = {
+        symbol: list(dict.fromkeys(tuple(plate) for plate in plates if plate[0] in sizes))
+        for symbol, plates in plates_by_symbol.items()
+    }
+    hits = Counter(code for plates in in_directory.values() for code, _ in plates)
+    density = {code: count / sizes[code] for code, count in hits.items() if count >= SURGE_MIN_BOARD_HITS}
+    return {
+        symbol: [name for _, name in sorted(
+            (plate for plate in plates if plate[0] in density),
+            key=lambda plate: (-density[plate[0]], -hits[plate[0]], plate[1]),
+        )[:SURGE_MAX_PLATES]]
+        for symbol, plates in in_directory.items()
+    }
 
 
 def _scaled(value, divisor: int) -> float | None:
@@ -116,12 +142,19 @@ class TencentMarketDataSource(MarketDataSourceBase):
 
     @classmethod
     async def _board_rows(cls) -> list[dict]:
-        """板块目录原始行（BOARD_TYPES），供板块宇宙、异动相关板块与趋势板块共用。"""
+        """板块目录原始行（BOARD_TYPES），供板块宇宙、异动相关板块与趋势板块共用。
+
+        在源头去掉排除名单（app/core/market_filter.json）中的板块与成分过少的板块，
+        被排除的板块也就不会占用异动/股票池相关板块的排序名额。
+        """
         groups = await asyncio.gather(*(cls._rank(
             "/cgi/cgi-bin/rank/pt/getRank", {"board_type": kind, "sort_type": "priceRatio"},
         ) for kind in BOARD_TYPES))
-        rows = [row for rows in groups for row in rows]
-        return [row for row in rows if (count := _member_count(row)) is None or count >= MIN_BOARD_MEMBERS]
+        return [
+            row for rows in groups for row in rows
+            if not market_filter().is_excluded_plate(str(row.get("name") or ""))
+            and ((count := _member_count(row)) is None or count >= MIN_BOARD_MEMBERS)
+        ]
 
     async def fetch_universe(self) -> list[dict]:
         result = []
@@ -266,7 +299,7 @@ class TencentMarketDataSource(MarketDataSourceBase):
                     continue
                 if change < SURGE_MIN_CHANGE:
                     return result
-                if re.fullmatch(r"(?:sh|sz|bj)\d{6}", str(row.get("code") or "")):
+                if re.fullmatch(r"(?:sh|sz|bj)\d{6}", str(row.get("code") or "")) and market_filter().keep_stock(row):
                     result.append(row)
             offset += len(rows)
             if not rows or offset >= total:
@@ -282,6 +315,15 @@ class TencentMarketDataSource(MarketDataSourceBase):
         }
         self._board_sizes = (time.time(), sizes)
         return sizes
+
+    # 股票池补充概念时使用：服务层按股票在 Redis 中缓存 fetch_stock_plates 的结果
+    supports_pool_concepts = True
+
+    async def board_sizes(self) -> dict[str, int]:
+        return await self._board_size_index()
+
+    async def fetch_stock_plates(self, symbol: str) -> list[tuple[str, str]]:
+        return await self._plates_of(symbol)
 
     async def _plates_of(self, symbol: str) -> list[tuple[str, str]]:
         """个股所属行业 + 概念板块（板块代码已转为板块目录的 pt 前缀格式）。"""
@@ -308,27 +350,13 @@ class TencentMarketDataSource(MarketDataSourceBase):
             self._board_size_index(),
             asyncio.gather(*(self._plates_of(symbol) for symbol in symbols)),
         )
-        plates_by_symbol = {
-            symbol: list(dict.fromkeys(plate for plate in plates if plate[0] in sizes))
-            for symbol, plates in zip(symbols, memberships)
-        }
-        hits = Counter(code for plates in plates_by_symbol.values() for code, _ in plates)
-        density = {
-            code: count / sizes[code] for code, count in hits.items() if count >= SURGE_MIN_BOARD_HITS
-        }
-        result = []
-        for row in gainers:
-            ranked = sorted(
-                (plate for plate in plates_by_symbol[row["code"]] if plate[0] in density),
-                key=lambda plate: (-density[plate[0]], -hits[plate[0]], plate[1]),
-            )
-            result.append({
-                "code": row["code"][2:],
-                "name": str(row.get("name") or ""),
-                "plates": [name for _, name in ranked[:SURGE_MAX_PLATES]],
-                "analysis": None,
-            })
-        return result
+        ranked = rank_plates_by_density(dict(zip(symbols, memberships)), sizes)
+        return [{
+            "code": row["code"][2:],
+            "name": str(row.get("name") or ""),
+            "plates": ranked[row["code"]],
+            "analysis": None,
+        } for row in gainers]
 
     # ── 趋势板块：规则计算，描述中明示，不冒充新闻催化 ──
 
@@ -339,7 +367,7 @@ class TencentMarketDataSource(MarketDataSourceBase):
             d20, d5 = finite_number(row.get("zdf_d20")), finite_number(row.get("zdf_d5"))
             flow5 = finite_number(row.get("zljlr_d5"))  # 万元
             if (
-                not name or name.startswith("昨日") or _member_count(row) is None
+                not name or _member_count(row) is None
                 or d20 is None or d5 is None or flow5 is None or d20 <= 0 or d5 <= 0 or flow5 <= 0
             ):
                 continue
@@ -350,4 +378,4 @@ class TencentMarketDataSource(MarketDataSourceBase):
             "name": name,
             "description": f"规则计算：近20日 {d20:+.2f}%，近5日 {d5:+.2f}%，5日主力净流入 {flow5 / 1e4:.2f} 亿",
             "stocks": [],
-        } for d20, d5, flow5, code, name in candidates[:TRENDING_LIMIT]]
+        } for d20, d5, flow5, code, name in candidates[:TRENDING_CANDIDATES]]

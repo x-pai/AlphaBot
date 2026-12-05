@@ -1,11 +1,19 @@
 import { api } from '../api';
 import { indexedDBCache } from '../indexedDBCache';
 import { getMarketDataFailureVersion } from './dataStatus';
+import { setServerPlateFilter, type PlateFilterRules } from './plateFilterConfig';
 
 const inflight = new Map<string, Promise<unknown>>();
 const memory = new Map<string, { at: number; ttl: number; data: unknown }>();
 
-export type MarketSourceInfo = { source: string; cacheNamespace: string; notice?: string | null; unavailable: string[] };
+export type MarketSourceInfo = {
+  source: string;
+  cacheNamespace: string;
+  notice?: string | null;
+  unavailable: string[];
+  /** 板块过滤规则（唯一真相源在后端 app/core/market_filter.json） */
+  plateFilter?: PlateFilterRules;
+};
 // Source settings are fixed at backend startup; refresh the page after changing them.
 let sourceInfo: MarketSourceInfo | undefined;
 let sourceRequest: Promise<MarketSourceInfo> | undefined;
@@ -14,6 +22,7 @@ export async function getMarketSourceInfo(): Promise<MarketSourceInfo> {
   if (!sourceRequest) {
     sourceRequest = api.get<{ data: MarketSourceInfo }>('/market/source-info').then(({ data }) => {
       sourceInfo = data.data;
+      setServerPlateFilter(data.data.plateFilter);
       return data.data;
     }).finally(() => { sourceRequest = undefined; });
   }

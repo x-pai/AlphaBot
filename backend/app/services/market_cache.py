@@ -138,6 +138,15 @@ def members_key(plate_id: str, trade_date: str) -> str:
     return f"market:members:{plate_id}:{trade_date}"
 
 
+def pool_concepts_key(kind: str, trade_date: str, codes: list[str]) -> str:
+    """股票池概念排序结果：随参照股票集合变化（盘中池子更新）自然换 key。"""
+    return f"market:pool-concepts:{kind}:{trade_date}:{sha1_of(','.join(sorted(set(codes))))}"
+
+
+def stock_plates_key(symbol: str) -> str:
+    return f"market:stock-plates:{symbol}"
+
+
 def plate_fundflow_key(plate_id: str, days: int, trade_date: str) -> str:
     return f"market:plate-fundflow:{plate_id}:{days}:{trade_date}"
 

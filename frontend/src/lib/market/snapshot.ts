@@ -22,7 +22,7 @@ import { formatShortDate, isAfterMarketClose, normalizeCode, yyyymmdd } from './
 import { buildMainlineLanes } from './mainline';
 import { ensurePrivateStrategy, getStrategy, isPrivateLoaded } from './strategy';
 import { buildSectorTrendData } from './sectorTrend';
-import { filterTrendPlateUniverse, relevantSurgePlates } from './plateFilter';
+import { filterTrendPlateUniverse, relevantSurgePlates, withRelevantConcepts } from './plateFilter';
 import { indexedDBCache } from '../indexedDBCache';
 import {
   DEFAULT_MARKET_SNAPSHOT,
@@ -296,17 +296,19 @@ async function loadLatestMarketContext(): Promise<LatestMarketContext> {
     async () => await fetchLatestMarketContext()
   );
   const latestDay = payload.latestDay || '';
+  const relevant = (byDate: Record<string, TopicStock[]> | undefined) =>
+    new Map(Object.entries(byDate ?? {}).map(([day, items]) => [day, (items ?? []).map(withRelevantConcepts)]));
   const pools: TopicPoolsBundle = {
-    ztByDate: new Map(Object.entries(payload.pools?.ztByDate ?? {})),
-    zbByDate: new Map(Object.entries(payload.pools?.zbByDate ?? {})),
-    dtByDate: new Map(Object.entries(payload.pools?.dtByDate ?? {})),
+    ztByDate: relevant(payload.pools?.ztByDate),
+    zbByDate: relevant(payload.pools?.zbByDate),
+    dtByDate: relevant(payload.pools?.dtByDate),
   };
   const conceptIndex = new Map(
     Object.entries(payload.conceptIndex ?? {}).map(([code, names]) => [normalizeCode(code), names])
   );
-  const latestZt = attachConcepts(payload.latestZt ?? [], conceptIndex);
-  const latestZb = payload.latestZb ?? [];
-  const latestDt = payload.latestDt ?? [];
+  const latestZt = attachConcepts(payload.latestZt ?? [], conceptIndex).map(withRelevantConcepts);
+  const latestZb = (payload.latestZb ?? []).map(withRelevantConcepts);
+  const latestDt = (payload.latestDt ?? []).map(withRelevantConcepts);
 
   return {
     latestDay,

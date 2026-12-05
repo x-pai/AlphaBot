@@ -16,13 +16,16 @@ GAINERS = [
 # ptE 成分股不足 10 只：不进入板块目录，即使有 2 只异动股也不参与
 BOARDS = {"hy2": [("ptA", "行业A", "3/10")], "gn": [
     ("ptB", "宽概念B", "9/100"), ("ptC", "窄概念C", "2/12"), ("ptD", "概念D", "1/15"), ("ptE", "迷你概念E", "2/6"),
+    ("ptY", "昨日涨停", "40/50"),  # 事件板块：密度最高也必须在源头去掉
 ]}
 PLATES = {
     "sh600001": {"plate": [{"id": "A", "name": "行业A"}], "concept": [
         {"id": "B", "name": "宽概念B"}, {"id": "C", "name": "窄概念C"}, {"id": "Z", "name": "不在目录"},
-        {"id": "E", "name": "迷你概念E"},
+        {"id": "E", "name": "迷你概念E"}, {"id": "Y", "name": "昨日涨停"},
     ], "area": [{"id": "03001", "name": "广东"}]},
-    "sz000002": {"plate": [{"id": "A", "name": "行业A"}], "concept": [{"id": "B", "name": "宽概念B"}, {"id": "E", "name": "迷你概念E"}]},
+    "sz000002": {"plate": [{"id": "A", "name": "行业A"}], "concept": [
+        {"id": "B", "name": "宽概念B"}, {"id": "E", "name": "迷你概念E"}, {"id": "Y", "name": "昨日涨停"},
+    ]},
     "bj920001": {"concept": [{"id": "C", "name": "窄概念C"}, {"id": "D", "name": "概念D"}, {"id": "B", "name": "宽概念B"}]},
 }
 
@@ -59,7 +62,7 @@ async def test_tencent_surge_ranks_plates_by_surge_density_and_caches_membership
 
     assert [item["code"] for item in items] == ["600001", "000002", "920001"]  # 含北交所，止于 7%
     by_code = {item["code"]: item for item in items}
-    # 密度：窄概念C 2/12 > 宽概念B 3/100；行业A 不在概念目录、迷你概念E 成分不足 10、概念D 只有 1 只异动股、不在目录的都忽略
+    # 密度：窄概念C 2/12 > 宽概念B 3/100；行业A 不在概念目录、迷你概念E 成分不足 10、昨日涨停为事件板块、概念D 只有 1 只异动股、不在目录的都忽略
     assert by_code["600001"]["plates"] == ["窄概念C", "宽概念B"]
     assert by_code["000002"]["plates"] == ["宽概念B"]
     assert by_code["920001"]["plates"] == ["窄概念C", "宽概念B"]
@@ -108,7 +111,7 @@ async def test_tencent_trending_is_rule_based_and_labeled(monkeypatch):
         kind = request.url.params["board_type"]
         return httpx.Response(200, json={"code": 0, "data": {"total": len(rows[kind]), "rank_list": rows[kind]}})
 
-    monkeypatch.setattr(tencent, "TRENDING_LIMIT", 10)
+    monkeypatch.setattr(tencent, "TRENDING_CANDIDATES", 10)
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         monkeypatch.setattr(base, "_client", client)
         items = await tencent.TencentMarketDataSource().fetch_trending()

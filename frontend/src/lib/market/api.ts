@@ -1,6 +1,6 @@
 import { buildMarketCacheKey, cached, getMarketSourceInfo, TTL } from './client';
 import { formatAmount, formatAmountChange, formatChange, isAfterMarketClose, normalizeCode, yyyymmdd } from './format';
-import { filterTrendPlateUniverse, relevantSurgePlates } from './plateFilter';
+import { filterTrendPlateUniverse, relevantSurgePlates, withRelevantConcepts } from './plateFilter';
 import {
   fetchPayoffList,
   fetchLatestMarketContext,
@@ -358,9 +358,10 @@ export async function loadTopicPools(days: string[]): Promise<{
 
   const assign = (target: Map<string, TopicStock[]>, source: Record<string, TopicStock[]>) => {
     Object.entries(source).forEach(([day, items]) => {
+      // 读出缓存后再套排除名单：名单调整无需等缓存过期
       target.set(
         day,
-        (items || []).filter((item) => item.code && item.code !== '000000')
+        (items || []).filter((item) => item.code && item.code !== '000000').map(withRelevantConcepts)
       );
     });
   };

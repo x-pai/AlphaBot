@@ -22,8 +22,11 @@ from app.services.user_service import UserService
 def default_market_source(monkeypatch):
     from app.core.config import settings
     from app.services.market_data_sources.factory import MarketDataSourceFactory
+    from app.services.market_data_sources.tencent import TencentMarketDataSource
     monkeypatch.setattr(settings, "DEFAULT_MARKET_DATA_SOURCE", "tencent")
     monkeypatch.setattr(MarketDataSourceFactory, "_explicit_bindings", {})
+    # 股票池概念补充会请求腾讯；路由与缓存测试不依赖外网，专门的用例在 test_pool_concepts.py
+    monkeypatch.setattr(TencentMarketDataSource, "supports_pool_concepts", False)
 
 
 class TestMarketRouteContracts:

@@ -94,7 +94,7 @@
 | `loadShortEmotion(days)` | `/market/emotion/short?days=` | 短线情绪曲线 | `2m` | 是 |
 | `loadLatestMarketContext` | `/market/context/latest` | 最新交易日池子 + 题材索引 + 异动 + 板块宇宙 | `20s` | 是 |
 | `loadPlateUniverse` | `/market/universe` | 板块宇宙：涨跌幅、净流入、涨跌家数、涨停家数 | `2m` | 是 |
-| `loadTopicPools(days)` | `/market/pools/batch` | 多日涨停/炸板/跌停池批量拉取 | 历史窗 `7d`，最新日 `20s` | 是 |
+| `loadTopicPools(days)` | `/market/pools/batch` | 多日涨停/炸板/跌停池批量拉取（题材经 `withRelevantConcepts` 过滤排除名单，取前 3 个概念，首个作 `reason`，无概念时回落行业） | 历史窗 `7d`，最新日 `20s` | 是 |
 | `loadPlateMembers` | `/market/plate-members?plateId=` | 板块成分股明细 | `2m` | 是 |
 | `loadPlateDayKline` | `/market/plate-index?plateId=&count=` | 板块指数日 K | `5m` | 是 |
 | `loadPlateFlowHistory` | `/market/plate-fundflow?plateId=&days=` | 板块资金流历史（后端按板块来源取数） | 盘中 `3m`，收盘后 `48h` | 是 |
@@ -111,7 +111,7 @@
 
 | 后端接口/键 | 刷新节流 | Redis TTL | 说明 |
 | --- | --- | --- | --- |
-| `/market/pool/{kind}` -> `market:pool:{kind}:{yyyymmdd}` | 盘中 `20s` single-flight，收盘后不再刷新 | 最新日无显式 TTL，历史日无显式 TTL，非交易日空标记 `1h` | 最新交易日读时刷新，历史日按需补采 |
+| `/market/pool/{kind}` -> `market:pool:{kind}:{yyyymmdd}` | 盘中 `20s` single-flight，收盘后不再刷新 | 最新日无显式 TTL，历史日无显式 TTL，非交易日空标记 `1h` | 最新交易日读时刷新，历史日按需补采；读出时用板块目录来源（腾讯）的概念替换东财行业：个股所属板块缓存 3 天（`market:stock-plates:*`），按当日池内密度排好的概念表缓存 2 天（`market:pool-concepts:*`），原行业保留在 `reason` |
 | `/market/pools/batch` -> 复用 `market:pool:{kind}:{yyyymmdd}` | 逐项沿用单池读时刷新 | 继承单池策略 | 历史窗口批量回填，最新窗口批量复用 |
 | `/market/context/latest` -> 复用 pool/universe/surge/strategy 现有键 | 逐项沿用各自刷新节流 | 继承子域策略 | 仅做“最新交易日上下文”聚合，不新增独立 Redis 键 |
 | `/market/universe` -> `market:universe` | `45s` single-flight | `24h` | 后端只在过冷或缺失时回源 |

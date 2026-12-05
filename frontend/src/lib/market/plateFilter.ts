@@ -1,10 +1,14 @@
 import { normalizePlateName } from './format';
-import { getStrategy, type StrategyConfig } from './strategy';
+import { getStrategy } from './strategy';
+import { getServerPlateFilter, type PlateFilterRules } from './plateFilterConfig';
 import type { PlateFlow } from './api';
 
-/** 板块过滤名单来自 strategy.ts 的 plateFilter 节点；按配置对象引用做惰性编译缓存 */
+/**
+ * 板块过滤规则：优先使用后端下发的规则（唯一真相源 backend/app/core/market_filter.json），
+ * 未加载时回落 strategy.ts 的 plateFilter 默认值；按规则对象引用做惰性编译缓存。
+ */
 type CompiledFilter = {
-  src: StrategyConfig['plateFilter'];
+  src: PlateFilterRules;
   excludeExact: Set<string>;
   excludePatterns: RegExp[];
   deweightPatterns: RegExp[];
@@ -13,7 +17,7 @@ type CompiledFilter = {
 let compiled: CompiledFilter | null = null;
 
 function compiledFilter(): CompiledFilter {
-  const plateFilter = getStrategy().plateFilter;
+  const plateFilter = getServerPlateFilter() ?? getStrategy().plateFilter;
   if (!compiled || compiled.src !== plateFilter) {
     compiled = {
       src: plateFilter,
@@ -45,7 +49,7 @@ export function getTrendPlateWeight(name: string): number {
   if (!key) return 0;
   if (filter.whitelist.has(key)) return 1;
   if (isTrendExcludedPlate(name)) return 0;
-  if (filter.deweightPatterns.some((pattern) => pattern.test(name))) return getStrategy().plateFilter.deweight;
+  if (filter.deweightPatterns.some((pattern) => pattern.test(name))) return filter.src.deweight;
   return 1;
 }
 
@@ -62,6 +66,17 @@ export function relevantSurgePlates(plates: string[], limit = SURGE_PLATE_LIMIT)
       return true;
     })
     .slice(0, limit);
+}
+
+/**
+ * 股票池个股题材：后端已按当日池内相关性排好概念（原行业留在 reason）。
+ * 过滤排除名单后取前 3 作 concepts、首个作 reason；没有可用概念时回落原行业。
+ */
+export function withRelevantConcepts<T extends { concepts?: string[]; reason: string }>(stock: T): T {
+  const concepts = relevantSurgePlates(stock.concepts ?? []);
+  if (concepts.length > 0) return { ...stock, concepts, reason: concepts[0] };
+  const reason = stock.reason?.trim();
+  return { ...stock, concepts: reason && !isTrendExcludedPlate(reason) ? [reason] : undefined };
 }
 
 export function filterTrendPlateUniverse(plates: PlateFlow[]): PlateFlow[] {

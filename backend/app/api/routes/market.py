@@ -56,11 +56,18 @@ async def get_source_info():
     from app.core.config import settings
     bindings = MarketDataSourceFactory.current_bindings()
     tdx = settings.DEFAULT_MARKET_DATA_SOURCE.strip().lower() == "tdxaidata"
-    fingerprint = hashlib.sha256(json.dumps(bindings, sort_keys=True).encode()).hexdigest()[:16]
+    from app.services.market_filter import market_filter
+    # 过滤规则变化也要作废前端缓存（缓存中可能含已排除的板块或 ST 股）
+    fingerprint = hashlib.sha256(
+        json.dumps({"bindings": bindings, "filter": market_filter().fingerprint}, sort_keys=True).encode()
+    ).hexdigest()[:16]
     return api_response(data={
         "source": settings.DEFAULT_MARKET_DATA_SOURCE,
         "bindings": bindings,
-        "cacheNamespace": f"market-v5-{fingerprint}",
+        # v6：股票池题材改为板块目录的概念，作废前端按旧口径缓存的历史股票池
+        "cacheNamespace": f"market-v6-{fingerprint}",
+        # 板块过滤规则唯一真相源在后端；前端用它做降权与白名单
+        "plateFilter": market_filter().public_plate_filter(),
         "notice": ("通达信数据；异动、趋势、强势股及成交额预测按本地规则计算。"
                    "为控制调用成本，人气榜及历史股票池/历史榜单自动回补已暂停，依赖历史的分析暂不可用。实时候选详情最多查询 100 只，超限明确报错。未提供原情绪指标和编辑催化文本。") if tdx else None,
         "unavailable": ["emotion_intraday", "emotion_short", "editorial_catalysts", "payoff_hot", "historical_pools", "historical_payoff"] if tdx else [],

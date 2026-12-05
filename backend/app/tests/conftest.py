@@ -138,3 +138,17 @@ def client():
 def authenticated_client(client, test_user, auth_headers):
     """已登录的客户端：client + test_user 已写入 DB，请求带 auth_headers"""
     return client, auth_headers
+
+
+# ---------- 市场题材活跃度 ----------
+@pytest.fixture(autouse=True)
+def no_background_theme_activity(request, monkeypatch):
+    """题材活跃度会在后台回补同花顺与腾讯数据；除专门测试外一律关闭，测试不依赖外网。"""
+    if request.node.get_closest_marker("theme_activity"):
+        return
+    from app.services import theme_activity
+
+    async def disabled(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(theme_activity, "get_activity", disabled)
