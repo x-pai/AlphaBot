@@ -90,27 +90,27 @@ class ThemeActivity:
         self.active_names = set(payload.get("activeNames") or [])
         self._token_board: dict[str, str] = payload.get("tokenBoard") or {}
         self._board_by_key: dict[str, str] = payload.get("boardByKey") or {}
-        # 关联不到板块、但在回看期内反复出现（≥minStocks 只股票）的原因词，作为题材标签保留
-        self._recurring: set[str] = set(payload.get("recurringTokens") or [])
-        self._min_stocks = int(payload.get("minStocks") or 3)
 
     def board_for(self, token: str) -> str | None:
         """原因词对应的板块名：历史关联优先，其次同名板块；当日新词也能按同名关联。"""
         return self._token_board.get(token) or self._board_by_key.get(theme_key(token))
 
-    def labels(self, reasons: list[str], same_day_counts: collections.Counter | None = None) -> list[str]:
-        """个股题材标签：按原因顺序，能关联到板块的用板块名（便于主线合并同题材）；
-        关联不到的原因词只有在回看期或当日反复出现时才保留，个股一次性的说法（如「实控人变更」「新品发布」）丢弃。
+    def match_boards(self, reasons: list[str], boards: list[str]) -> list[str]:
+        """在这只股票自己所属的板块里，按涨停原因的先后挑出对得上的板块。
+
+        对得上 = 原因词历史上关联到的板块，或与板块同名（忽略「概念」后缀与括号注释）。
+        对不上任何所属板块的原因词（「其它」、行业名、「实控人变更」等）直接忽略：
+        题材只用股票真实所属的板块，同花顺原因只决定先后。
         """
+        by_key = {theme_key(board): board for board in boards}
         result: list[str] = []
         for token in reasons:
             if not is_theme_token(token):
                 continue
-            label = self.board_for(token)
-            if label is None and (token in self._recurring or (same_day_counts or {}).get(token, 0) >= self._min_stocks):
-                label = token
-            if label and label not in result:
-                result.append(label)
+            linked = self.board_for(token)
+            board = linked if linked in boards else by_key.get(theme_key(token))
+            if board and board not in result:
+                result.append(board)
         return result
 
 
@@ -153,7 +153,6 @@ async def _compute(day: str, source_name: str, source, settings: dict[str, Any])
     }
 
     token_board: dict[str, str] = {}
-    recurring: list[str] = []
     hits: collections.Counter[str] = collections.Counter()
     for token, token_codes in stock_days.items():
         board = code_by_key.get(theme_key(token))
@@ -167,8 +166,6 @@ async def _compute(day: str, source_name: str, source, settings: dict[str, Any])
         if board is not None:
             token_board[token] = name_of[board]
             hits[board] += len(token_codes)
-        elif len(set(token_codes)) >= min_stocks:
-            recurring.append(token)
     active = sorted(code for code, count in hits.items() if count >= min_hits)
     return {
         "day": day,
@@ -176,8 +173,6 @@ async def _compute(day: str, source_name: str, source, settings: dict[str, Any])
         "active": active,
         "activeNames": [name_of[code] for code in active],
         "tokenBoard": token_board,
-        "recurringTokens": sorted(recurring),
-        "minStocks": min_stocks,
         "boardByKey": {key: name_of[code] for key, code in code_by_key.items()},
     }
 

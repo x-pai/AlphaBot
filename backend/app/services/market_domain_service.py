@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import collections
 import hashlib
 import json
 import logging
@@ -433,26 +432,35 @@ class MarketDomainService:
             logger.warning("market.pool_concepts failed kind=%s day=%s error=%s", kind, day, exc)
             return items
         activity = await cls._theme_activity()
-        reason_labels: dict[str, list[str]] = {}
+        # 同花顺涨停原因只决定先后：在股票自己所属的板块里，把和原因对得上的排到最前
+        reason_boards: dict[str, list[str]] = {}
         if activity is not None:
             try:
                 reasons = await theme_activity.limit_up_reasons(day, latest=day == await cls.latest_trading_day())
-                same_day = collections.Counter(token for stock in reasons or [] for token in set(stock.get("reasons") or []))
-                reason_labels = {
-                    stock["code"]: labels for stock in reasons or []
-                    if (labels := activity.labels(stock.get("reasons") or [], same_day))
+                wanted = set(codes)
+                with_reasons = {
+                    stock["code"]: stock.get("reasons") or [] for stock in reasons or []
+                    if stock.get("code") in wanted and stock.get("code") in symbols
                 }
-            except Exception as exc:  # 同花顺不可用时回落密度排序的概念
+                sizes = await source.board_sizes()
+                owned = await asyncio.gather(*(
+                    theme_activity.stock_plates(universe_source, source, symbols[code]) for code in with_reasons
+                ))
+                for code, plates in zip(with_reasons, owned):
+                    boards = market_filter().relevant_plates([name for plate_id, name in plates if plate_id in sizes])
+                    if matched := activity.match_boards(with_reasons[code], boards):
+                        reason_boards[code] = matched
+            except Exception as exc:  # 同花顺不可用时只按池内密度排序
                 logger.warning("market.pool_reasons failed day=%s error=%s", day, exc)
 
         def labels_of(code: str) -> list[str]:
-            # 同花顺原因在前，不足时用按池内密度排序的活跃概念补齐（前端取前 3）
+            # 题材都是股票真实所属的板块：与涨停原因对得上的在前，其余按池内密度排序的活跃概念补齐（前端取前 3）
             density = [
                 name for name in market_filter().relevant_plates(concepts.get(code) or [])
                 if activity is None or name in activity.active_names
             ]
-            labels = list(reason_labels.get(code, []))
-            return labels + [name for name in density if name not in labels]
+            matched = reason_boards.get(code, [])
+            return matched + [name for name in density if name not in matched]
 
         enriched = []
         for item in items:

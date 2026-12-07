@@ -85,21 +85,17 @@ async def test_compute_links_reasons_by_name_then_member_coverage(history):
     assert "AI" not in payload["tokenBoard"]
     # 元宇宙只被提到 1 次；量子科技的 ST 股不计入，仍有 3 只
     assert set(payload["activeNames"]) == {"量子通信", "人形机器人", "双氧水概念"}
-    assert payload["recurringTokens"] == []  # 本例中关联不上的词都不足 3 只股票
 
 
-def test_labels_keep_linked_boards_and_only_recurring_unlinked_words():
-    activity = ThemeActivity({
-        "active": ["ptQ"], "activeNames": ["量子通信"],
-        "tokenBoard": {"量子科技": "量子通信"}, "boardByKey": {"光刻胶": "光刻胶"},
-        "recurringTokens": ["AI漫剧"], "minStocks": 3,
-    })
-    reasons = ["量子科技", "上海国资", "光刻胶", "实控人变更", "AI漫剧", "AI", "冰雪经济", "量子科技"]
-    # 实控人变更这类个股一次性说法丢弃；回看期内反复出现的 AI漫剧 保留
-    assert activity.labels(reasons) == ["量子通信", "光刻胶", "AI漫剧"]
-    # 当日已有 ≥3 只股票用同一说法的新题材（冰雪经济）也保留
-    import collections
-    assert activity.labels(reasons, collections.Counter({"冰雪经济": 3}))[-1] == "冰雪经济"
+def test_match_boards_only_picks_boards_the_stock_belongs_to():
+    activity = ThemeActivity({"tokenBoard": {"量子科技": "量子通信"}, "boardByKey": {"光刻胶": "光刻胶"}})
+    owned = ["人工智能", "光刻胶", "冰雪概念"]
+    reasons = ["量子科技", "其它", "光刻胶", "实控人变更", "化工", "人工智能", "光刻胶"]
+    # 量子科技历史上关联到量子通信，但这只股票不属于量子通信 → 忽略；其它/化工/实控人变更对不上任何所属板块 → 忽略
+    assert activity.match_boards(reasons, owned) == ["光刻胶", "人工智能"]
+    # 属于关联板块时排在最前
+    assert activity.match_boards(reasons, ["量子通信", *owned])[0] == "量子通信"
+    assert activity.match_boards(["其它"], owned) == []
 
 
 async def test_get_activity_computes_in_background_and_reuses_result(history, monkeypatch):
@@ -166,7 +162,10 @@ async def test_service_filters_universe_and_labels_pools_with_activity(monkeypat
         store[key] = deepcopy(value)
 
     async def reasons(day, *, latest):
-        return [{"code": "600001", "name": "甲", "reasons": ["量子科技", "上海国资"]}]
+        return [
+            {"code": "600001", "name": "甲", "reasons": ["量子科技", "上海国资"]},
+            {"code": "600002", "name": "乙", "reasons": ["其它"]},  # 同花顺盘中未标注的占位
+        ]
 
     async def latest():
         return "20261204"
@@ -180,6 +179,6 @@ async def test_service_filters_universe_and_labels_pools_with_activity(monkeypat
         {"code": "600002", "name": "乙", "reason": "通信设备", "concepts": ["通信设备"]},
     ]
     enriched = await Service._attach_pool_concepts("zt", "20261204", items, "eastmoney")
-    assert enriched[0]["concepts"] == ["量子通信"]  # 同花顺原因：量子科技 → 量子通信；上海国资被第一层去掉
-    assert enriched[1]["concepts"] == ["量子通信"]  # 无原因：密度概念中元宇宙休眠被去掉
+    assert enriched[0]["concepts"] == ["量子通信"]  # 同花顺原因：量子科技 → 所属的量子通信；上海国资被第一层去掉
+    assert enriched[1]["concepts"] == ["量子通信"]  # 「其它」对不上任何板块，不成为题材；密度概念中元宇宙休眠被去掉
     assert all(item["reason"] in ("IT服务", "通信设备") for item in enriched)
