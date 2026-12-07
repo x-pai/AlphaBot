@@ -56,6 +56,17 @@ def theme_key(name: str) -> str:
     return _SUFFIX.sub("", _PUNCT.sub("", _PAREN.sub("", text)))
 
 
+def board_keys(name: str) -> list[str]:
+    """板块名的比较键：完整名称，以及括号里、斜杠分出的别名（如「共封装光模块(CPO）」→ CPO，「东数西算/算力」→ 算力）。"""
+    parts = [name, *re.findall(r"[（(]([^）)]+)[）)]", name), *_PAREN.sub("", name).split("/")]
+    keys: list[str] = []
+    for part in parts:
+        key = theme_key(part)
+        if len(key) >= 2 and key not in keys:
+            keys.append(key)
+    return keys
+
+
 def is_theme_token(token: str) -> bool:
     """原因词是否可能是题材：过第一层规则，且至少两个汉字或三个字符（排除「AI」这类过泛的短词）。"""
     key = theme_key(token)
@@ -98,17 +109,22 @@ class ThemeActivity:
     def match_boards(self, reasons: list[str], boards: list[str]) -> list[str]:
         """在这只股票自己所属的板块里，按涨停原因的先后挑出对得上的板块。
 
-        对得上 = 原因词历史上关联到的板块，或与板块同名（忽略「概念」后缀与括号注释）。
+        对得上 = 原因词历史上关联到的板块；或名称互相包含（忽略「概念」后缀、括号注释，括号和斜杠里的别名也算，
+        至少两个字），如「新型烟草用纸」→ 烟草、「液冷铝材」→ 液冷概念；多个都包含时取名称最长、最具体的。
         对不上任何所属板块的原因词（「其它」、行业名、「实控人变更」等）直接忽略：
         题材只用股票真实所属的板块，同花顺原因只决定先后。
         """
-        by_key = {theme_key(board): board for board in boards}
+        keyed = [(key, board) for board in boards for key in board_keys(board)]
         result: list[str] = []
         for token in reasons:
             if not is_theme_token(token):
                 continue
             linked = self.board_for(token)
-            board = linked if linked in boards else by_key.get(theme_key(token))
+            board = linked if linked in boards else None
+            if board is None:
+                token_key = theme_key(token)
+                hits = [(len(key), board) for key, board in keyed if key in token_key or token_key in key]
+                board = max(hits)[1] if hits else None
             if board and board not in result:
                 result.append(board)
         return result

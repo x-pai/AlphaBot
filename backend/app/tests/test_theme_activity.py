@@ -180,5 +180,22 @@ async def test_service_filters_universe_and_labels_pools_with_activity(monkeypat
     ]
     enriched = await Service._attach_pool_concepts("zt", "20261204", items, "eastmoney")
     assert enriched[0]["concepts"] == ["量子通信"]  # 同花顺原因：量子科技 → 所属的量子通信；上海国资被第一层去掉
-    assert enriched[1]["concepts"] == ["量子通信"]  # 「其它」对不上任何板块，不成为题材；密度概念中元宇宙休眠被去掉
+    # 有原因但对不上任何所属板块（「其它」）：不贴题材，保留原行业，不拿池内共同板块硬凑
+    assert enriched[1]["concepts"] == ["通信设备"]
+    # 同花顺没有原因的股票（如炸板池）：按池内密度推断，元宇宙休眠被去掉
+    broken = await Service._attach_pool_concepts("zb", "20261204", [
+        {"code": "600003", "name": "丙", "reason": "软件", "concepts": ["软件"]},
+        {"code": "600004", "name": "丁", "reason": "软件", "concepts": ["软件"]},
+    ], "eastmoney")
+    assert [item["concepts"] for item in broken] == [["量子通信"], ["量子通信"]]
     assert all(item["reason"] in ("IT服务", "通信设备") for item in enriched)
+
+
+def test_match_boards_accepts_names_containing_each_other():
+    activity = ThemeActivity({})
+    owned = ["烟草", "造纸概念", "液冷概念", "光伏概念", "东数西算/算力", "数据中心"]
+    # 原因词包含板块名（含别名）即对得上；都包含时取更具体的
+    assert activity.match_boards(["新型烟草用纸", "卷烟纸出口"], owned) == ["烟草"]
+    assert activity.match_boards(["液冷铝材", "光伏边框"], owned) == ["液冷概念", "光伏概念"]
+    assert activity.match_boards(["算力运营", "5.4亿数据中心协议"], owned) == ["东数西算/算力", "数据中心"]
+    assert activity.match_boards(["其它", "重大资产重组"], owned) == []

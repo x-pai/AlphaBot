@@ -432,8 +432,9 @@ class MarketDomainService:
             logger.warning("market.pool_concepts failed kind=%s day=%s error=%s", kind, day, exc)
             return items
         activity = await cls._theme_activity()
-        # 同花顺涨停原因只决定先后：在股票自己所属的板块里，把和原因对得上的排到最前
+        # 有同花顺涨停原因的股票：只用所属板块里和原因对得上的；对不上就不贴题材（保留原行业），不拿池内共同板块硬凑
         reason_boards: dict[str, list[str]] = {}
+        has_reasons: set[str] = set()
         if activity is not None:
             try:
                 reasons = await theme_activity.limit_up_reasons(day, latest=day == await cls.latest_trading_day())
@@ -442,6 +443,7 @@ class MarketDomainService:
                     stock["code"]: stock.get("reasons") or [] for stock in reasons or []
                     if stock.get("code") in wanted and stock.get("code") in symbols
                 }
+                has_reasons = set(with_reasons)
                 sizes = await source.board_sizes()
                 owned = await asyncio.gather(*(
                     theme_activity.stock_plates(universe_source, source, symbols[code]) for code in with_reasons
@@ -451,16 +453,17 @@ class MarketDomainService:
                     if matched := activity.match_boards(with_reasons[code], boards):
                         reason_boards[code] = matched
             except Exception as exc:  # 同花顺不可用时只按池内密度排序
+                has_reasons = set()
                 logger.warning("market.pool_reasons failed day=%s error=%s", day, exc)
 
         def labels_of(code: str) -> list[str]:
-            # 题材都是股票真实所属的板块：与涨停原因对得上的在前，其余按池内密度排序的活跃概念补齐（前端取前 3）
-            density = [
+            # 题材都是股票真实所属的板块。有同花顺原因：只用对得上的；没有原因（炸板、跌停池等）：按池内密度推断活跃概念
+            if code in has_reasons:
+                return reason_boards.get(code, [])
+            return [
                 name for name in market_filter().relevant_plates(concepts.get(code) or [])
                 if activity is None or name in activity.active_names
             ]
-            matched = reason_boards.get(code, [])
-            return matched + [name for name in density if name not in matched]
 
         enriched = []
         for item in items:
