@@ -91,10 +91,8 @@ def test_match_boards_only_picks_boards_the_stock_belongs_to():
     activity = ThemeActivity({"tokenBoard": {"量子科技": "量子通信"}, "boardByKey": {"光刻胶": "光刻胶"}})
     owned = ["人工智能", "光刻胶", "冰雪概念"]
     reasons = ["量子科技", "其它", "光刻胶", "实控人变更", "化工", "人工智能", "光刻胶"]
-    # 量子科技历史上关联到量子通信，但这只股票不属于量子通信 → 忽略；其它/化工/实控人变更对不上任何所属板块 → 忽略
-    assert activity.match_boards(reasons, owned) == ["光刻胶", "人工智能"]
-    # 属于关联板块时排在最前
-    assert activity.match_boards(reasons, ["量子通信", *owned])[0] == "量子通信"
+    # 量子科技不在所属板块里，但历史上关联到量子通信 → 仍按原因先后排在最前；其它/化工/实控人变更都对不上 → 忽略
+    assert activity.match_boards(reasons, owned) == ["量子通信", "光刻胶", "人工智能"]
     assert activity.match_boards(["其它"], owned) == []
 
 
@@ -199,3 +197,16 @@ def test_match_boards_accepts_names_containing_each_other():
     assert activity.match_boards(["液冷铝材", "光伏边框"], owned) == ["液冷概念", "光伏概念"]
     assert activity.match_boards(["算力运营", "5.4亿数据中心协议"], owned) == ["东数西算/算力", "数据中心"]
     assert activity.match_boards(["其它", "重大资产重组"], owned) == []
+
+
+def test_boards_outside_membership_need_exact_name_or_learned_link():
+    activity = ThemeActivity({
+        "tokenBoard": {"量子科技": "量子通信"},
+        "boardByKey": {"人形机器人": "人形机器人", "燃气轮机": "燃气轮机", "黄金": "黄金概念", "净水": "净水概念"},
+    })
+    owned = ["净水概念"]
+    # 按原因先后：量子科技（历史关联，非所属）在前，智慧水务包含不上也不同名 → 忽略，人形机器人同名
+    assert activity.match_boards(["量子科技", "智慧水务", "人形机器人"], owned) == ["量子通信", "人形机器人"]
+    assert activity.match_boards(["净水设备", "量子科技"], owned) == ["净水概念", "量子通信"]
+    # 不属于的板块不用名称包含
+    assert activity.match_boards(["燃气", "黄金拉丝", "其它"], owned) == []

@@ -107,12 +107,15 @@ class ThemeActivity:
         return self._token_board.get(token) or self._board_by_key.get(theme_key(token))
 
     def match_boards(self, reasons: list[str], boards: list[str]) -> list[str]:
-        """在这只股票自己所属的板块里，按涨停原因的先后挑出对得上的板块。
+        """按涨停原因的先后，给每个原因词找一个板块，题材顺序与原因顺序一致。
 
-        对得上 = 原因词历史上关联到的板块；或名称互相包含（忽略「概念」后缀、括号注释，括号和斜杠里的别名也算，
-        至少两个字），如「新型烟草用纸」→ 烟草、「液冷铝材」→ 液冷概念；多个都包含时取名称最长、最具体的。
-        对不上任何所属板块的原因词（「其它」、行业名、「实控人变更」等）直接忽略：
-        题材只用股票真实所属的板块，同花顺原因只决定先后。
+        每个原因词：
+        1. 先在这只股票自己所属的板块里找：原因词历史上关联到的板块；或名称互相包含（忽略「概念」后缀、括号注释，
+           括号和斜杠里的别名也算，至少两个字），如「新型烟草用纸」→ 烟草；多个都包含时取名称最长、最具体的。
+        2. 所属板块里没有，再到全部板块里找完全同名或历史关联的：同花顺明确给了原因、腾讯也有这个板块，
+           只是成分股没收这只股票（如「人形机器人」「量子科技」→ 量子通信）。股票不在板块里，所以只认这两种强对应，
+           不用名称包含（否则「燃气」会落到燃气轮机、「黄金拉丝」会落到黄金概念）。
+        两步都找不到的原因词（「其它」、「卷烟纸」、「实控人变更」等）直接忽略。题材名始终是板块目录里的板块。
         """
         keyed = [(key, board) for board in boards for key in board_keys(board)]
         result: list[str] = []
@@ -124,7 +127,7 @@ class ThemeActivity:
             if board is None:
                 token_key = theme_key(token)
                 hits = [(len(key), board) for key, board in keyed if key in token_key or token_key in key]
-                board = max(hits)[1] if hits else None
+                board = max(hits)[1] if hits else linked
             if board and board not in result:
                 result.append(board)
         return result

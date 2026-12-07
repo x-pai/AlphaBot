@@ -450,6 +450,7 @@ class MarketDomainService:
                 ))
                 for code, plates in zip(with_reasons, owned):
                     boards = market_filter().relevant_plates([name for plate_id, name in plates if plate_id in sizes])
+                    # 按原因先后逐个找板块：先所属板块，再全部板块里完全同名或历史关联的（腾讯成分股没跟上的情况）
                     if matched := activity.match_boards(with_reasons[code], boards):
                         reason_boards[code] = matched
             except Exception as exc:  # 同花顺不可用时只按池内密度排序
